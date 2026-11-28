@@ -9,9 +9,8 @@ import { getVietnamTimeParts } from '../utils/time.js';
 import { loadFinanceSnapshot, executeFinanceTool } from './financeChatTools.js';
 
 const CHAT_GEMINI_MODELS = [
+  'gemini-3-flash-preview',
   'gemini-3.5-flash',
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
   'gemini-2.5-flash'
 ];
 
@@ -190,10 +189,32 @@ function buildLocalToolPlan(message, categories, dh) {
   }
 
   // 4. Cho vay / Trả hộ / Thu hồi nợ / Trả nợ
-  if (norm.includes('tra ho') || norm.includes('cho vay') || norm.includes('cho muon') || norm.includes('thu hoi no') || norm.includes('no ai') || norm.includes('ai no') || norm.includes('tra no')) {
+  if (
+    /\bno\b/.test(norm) ||
+    /\bvay\b/.test(norm) ||
+    /\bmuon\b/.test(norm) ||
+    norm.includes('tra ho') ||
+    norm.includes('thu hoi')
+  ) {
+    // Nếu không nhắc rõ khoảng thời gian cụ thể thì tra cứu toàn thời gian để không bỏ sót khoản nợ cũ
+    const hasExplicitTime =
+      norm.includes('hom nay') ||
+      norm.includes('hom qua') ||
+      norm.includes('tuan') ||
+      norm.includes('thang');
+    // Thử bắt tên người ngay trước "nợ" / "vay" / "mượn" (VD: "Đăng nợ tiền tôi...")
+    const personMatch = message.trim().match(/^([A-ZÀ-Ỹ][a-zà-ỹ]+(?:\s+[A-ZÀ-Ỹ][a-zà-ỹ]+)?)\s+(?:nợ|vay|mượn)/i);
+    const stopNames = new Set(['toi', 'minh', 'ai', 'ban', 'ho', 'nguoi', 'thang', 'tuan']);
+    const candidateName = personMatch?.[1]?.trim() || '';
+    const keyword = candidateName && !stopNames.has(normalizeText(candidateName)) ? candidateName : '';
+
     return [{
       tool: 'get_debt_and_loan_summary',
-      args: { startDate, endDate }
+      args: {
+        startDate: hasExplicitTime ? startDate : null,
+        endDate: hasExplicitTime ? endDate : null,
+        keyword
+      }
     }];
   }
 
@@ -415,11 +436,19 @@ function buildFallbackReply(toolResults) {
         `Quỹ tiết kiệm hiện có: **${fmtVND(r.savingsFund.totalSaved)}** (tháng này trích ròng ${r.savingsFund.thisMonthNet >= 0 ? '+' : '-'}${fmtVND(r.savingsFund.thisMonthNet)}).`
       );
     } else if (r.tool === 'get_debt_and_loan_summary') {
-      lines.push(
-        `Tổng chi trả hộ / cho vay: **${fmtVND(r.totalLoanOut)}** · Đã thu hồi: **${fmtVND(r.totalDebtCollected)}** · Còn chênh lệch chờ thu: **${fmtVND(Math.max(0, r.netPendingReceivable))}**.`
-      );
-      if (r.totalDebtRepaid > 0) {
-        lines.push(`Ngoài ra bạn đã trả nợ: **${fmtVND(r.totalDebtRepaid)}**.`);
+      if (r.txCount === 0) {
+        lines.push(`Không tìm thấy giao dịch vay/nợ nào${r.keyword ? ` liên quan đến **${r.keyword}**` : ''}.`);
+      } else {
+        const who = r.keyword ? `Liên quan đến **${r.keyword}**: ` : '';
+        const durStr = r.oldestLoanDate && typeof r.daysSinceOldestLoan === 'number'
+          ? ` (từ ngày **${formatRangeVN(r.oldestLoanDate, r.oldestLoanDate).replace(/^ngày /, '')}** — đến nay đã được **${r.daysSinceOldestLoan} ngày**)`
+          : '';
+        lines.push(
+          `${who}Tổng cho vay / trả hộ: **${fmtVND(r.totalLoanOut)}**${durStr} · Đã thu hồi: **${fmtVND(r.totalDebtCollected)}** · Còn chờ thu: **${fmtVND(Math.max(0, r.netPendingReceivable))}**.`
+        );
+        if (r.totalDebtRepaid > 0) {
+          lines.push(`Ngoài ra bạn đã trả nợ: **${fmtVND(r.totalDebtRepaid)}**.`);
+        }
       }
     } else if (r.tool === 'search_transactions') {
       lines.push(`Tìm thấy **${r.totalMatched} giao dịch** khớp điều kiện với tổng giá trị **${fmtVND(r.totalAmount)}**.`);
@@ -492,7 +521,7 @@ Trả về DUY NHẤT một JSON hợp lệ:
       apiKey,
       prompt: planPrompt,
       jsonMode: true,
-      timeoutMs: 6500,
+      timeoutMs: 12000,
       temperature: 0.1
     });
 
@@ -560,7 +589,7 @@ YÊU CẦU TRẢ LỜI:
       apiKey,
       prompt: answerPrompt,
       jsonMode: false,
-      timeoutMs: 7500,
+      timeoutMs: 12000,
       temperature: 0.25
     });
     if (aiReply) {

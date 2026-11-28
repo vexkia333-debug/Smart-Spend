@@ -18,6 +18,18 @@ function normalizeText(str = '') {
     .trim();
 }
 
+function escapeRegex(str = '') {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeKeyword(haystack, keyword) {
+  const nHay = normalizeText(haystack);
+  const nKw = normalizeText(keyword);
+  if (!nHay || !nKw) return false;
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(nKw)}(?:[^a-z0-9]|$)`, 'i');
+  return re.test(nHay);
+}
+
 function isTransferCat(catId) {
   return Boolean(catId && String(catId).startsWith('cat_transfer_'));
 }
@@ -92,13 +104,10 @@ function matchesCategoryOrKeyword(tx, categoryIds = [], keywords = []) {
   if (!hasCats && !hasKws) return true;
 
   // Khi có từ khóa cụ thể (VD: "ăn sáng", "ăn tối", "trà sữa", "tiền nhà"):
-  // Bắt buộc mô tả phải khớp từ khóa; nếu truyền kèm categoryIds thì lọc AND
+  // Ưu tiên khớp trên description (chỉ fallback raw_content nếu description trống) để không khớp nhầm tên chủ TK/tin nhắn ngân hàng
   if (hasKws) {
-    const hay = normalizeText(`${tx.description || ''} ${tx.raw_content || ''}`);
-    const kwMatch = keywords.some((kw) => {
-      const nkw = normalizeText(kw);
-      return nkw && hay.includes(nkw);
-    });
+    const targetText = tx.description && tx.description.trim() ? tx.description : (tx.raw_content || '');
+    const kwMatch = keywords.some((kw) => containsWholeKeyword(targetText, kw));
     if (!kwMatch) return false;
     return hasCats ? categoryIds.includes(tx.category_id) : true;
   }
@@ -373,29 +382,52 @@ export function runGetAccountsAndSavings(snapshot) {
 export function runGetDebtAndLoanSummary(snapshot, args = {}) {
   const { startDate = null, endDate = null, keyword = '' } = args;
   const debtCatIds = ['cat_loan', 'cat_debt_collect', 'cat_debt_repay'];
+  const todayIso = getVietnamTimeParts().isoDate;
 
   let list = filterByDateRange(snapshot.transactions, startDate, endDate).filter((t) =>
     debtCatIds.includes(t.category_id)
   );
 
   if (keyword) {
-    const nkw = normalizeText(keyword);
-    list = list.filter((t) => normalizeText(`${t.description || ''} ${t.raw_content || ''}`).includes(nkw));
+    list = list.filter((t) => {
+      const targetText = t.description && t.description.trim() ? t.description : (t.raw_content || '');
+      return containsWholeKeyword(targetText, keyword);
+    });
   }
 
   let totalLoanOut = 0;
   let totalDebtCollected = 0;
   let totalDebtRepaid = 0;
+  const loanDates = [];
+
+  const daysBetween = (fromIso, toIso) => {
+    if (!fromIso || !toIso) return null;
+    const d1 = new Date(`${fromIso}T00:00:00`);
+    const d2 = new Date(`${toIso}T00:00:00`);
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return null;
+    return Math.max(0, Math.round((d2 - d1) / 86400000));
+  };
 
   for (const t of list) {
     const amt = Number(t.amount || 0);
-    if (t.category_id === 'cat_loan') totalLoanOut += amt;
-    else if (t.category_id === 'cat_debt_collect') totalDebtCollected += amt;
-    else if (t.category_id === 'cat_debt_repay') totalDebtRepaid += amt;
+    const iso = parseTxDateToISO(t);
+    if (t.category_id === 'cat_loan') {
+      totalLoanOut += amt;
+      if (iso) loanDates.push(iso);
+    } else if (t.category_id === 'cat_debt_collect') {
+      totalDebtCollected += amt;
+    } else if (t.category_id === 'cat_debt_repay') {
+      totalDebtRepaid += amt;
+    }
   }
+
+  loanDates.sort();
+  const oldestLoanDate = loanDates[0] || null;
+  const latestLoanDate = loanDates[loanDates.length - 1] || null;
 
   return {
     tool: 'get_debt_and_loan_summary',
+    todayIso,
     startDate,
     endDate,
     keyword: keyword || null,
@@ -403,8 +435,15 @@ export function runGetDebtAndLoanSummary(snapshot, args = {}) {
     totalDebtCollected,
     totalDebtRepaid,
     netPendingReceivable: totalLoanOut - totalDebtCollected,
+    oldestLoanDate,
+    daysSinceOldestLoan: daysBetween(oldestLoanDate, todayIso),
+    latestLoanDate,
+    daysSinceLatestLoan: daysBetween(latestLoanDate, todayIso),
     txCount: list.length,
-    transactions: list.slice(0, 8).map(txToCompactItem)
+    transactions: list.slice(0, 8).map((t) => {
+      const compact = txToCompactItem(t);
+      return { ...compact, daysAgo: daysBetween(compact.date_iso, todayIso) };
+    })
   };
 }
 

@@ -4,9 +4,9 @@
  */
 
 const GEMINI_MODELS = [
+  'gemini-3-flash-preview',
   'gemini-3.5-flash',
-  'gemini-3.8-flash',
-  'gemini-3.7-flash'
+  'gemini-2.5-flash'
 ];
 
 export async function parseTransactionWithGemini(userText, categories = [], apiKey, options = {}) {
