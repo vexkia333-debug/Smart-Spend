@@ -114,6 +114,9 @@ export default function FinanceChatModal({
   });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef({ y: 0, time: 0, active: false });
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -201,6 +204,42 @@ export default function FinanceChatModal({
     onEditTransaction(tx);
   };
 
+  // Hỗ trợ kéo header xuống để đóng Bottom Sheet trên mobile
+  const handleDragStart = (e) => {
+    if (e.target.closest('button')) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    dragStartRef.current = { y: touch.clientY, time: Date.now(), active: true };
+    setIsDragging(true);
+  };
+
+  const handleDragMove = (e) => {
+    if (!dragStartRef.current.active) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const delta = touch.clientY - dragStartRef.current.y;
+    if (delta > 0) {
+      setDragY(delta);
+    } else {
+      setDragY(0);
+    }
+  };
+
+  const handleDragEnd = () => {
+    if (!dragStartRef.current.active) return;
+    const elapsed = Math.max(1, Date.now() - dragStartRef.current.time);
+    const velocity = dragY / elapsed; // px/ms
+    const shouldClose = dragY > 100 || (dragY > 36 && velocity > 0.45);
+
+    dragStartRef.current.active = false;
+    setIsDragging(false);
+    setDragY(0);
+
+    if (shouldClose) {
+      onClose();
+    }
+  };
+
   return (
     <>
       {/* Nút nổi (Floating Action Button) mở Trợ lý AI Chat */}
@@ -226,39 +265,54 @@ export default function FinanceChatModal({
             if (e.target === e.currentTarget) onClose();
           }}
         >
-          <div className="fchat-panel" role="dialog" aria-modal="true" aria-label="Trợ lý AI tài chính">
-            {/* Header */}
-            <div className="fchat-header">
-              <div className="fchat-header-title">
-                <div className="fchat-avatar">
-                  <Bot size={18} />
+          <div
+            className={`fchat-panel ${isDragging ? 'is-dragging' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Trợ lý AI tài chính"
+            style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+          >
+            {/* Header (hỗ trợ kéo xuống để đóng trên mobile) */}
+            <div
+              className="fchat-header"
+              onTouchStart={handleDragStart}
+              onTouchMove={handleDragMove}
+              onTouchEnd={handleDragEnd}
+              onTouchCancel={handleDragEnd}
+            >
+              <div className="fchat-drag-handle" aria-hidden="true" />
+              <div className="fchat-header-row">
+                <div className="fchat-header-title">
+                  <div className="fchat-avatar">
+                    <Bot size={18} />
+                  </div>
+                  <div>
+                    <h3>Trợ lý AI Tài chính</h3>
+                    <p>Hỏi đáp trực tiếp trên sổ chi tiêu thật của bạn</p>
+                  </div>
                 </div>
-                <div>
-                  <h3>Trợ lý AI Tài chính</h3>
-                  <p>Hỏi đáp trực tiếp trên sổ chi tiêu thật của bạn</p>
-                </div>
-              </div>
-              <div className="fchat-header-actions">
-                {messages.length > 0 && (
+                <div className="fchat-header-actions">
+                  {messages.length > 0 && (
+                    <button
+                      type="button"
+                      className="fchat-icon-btn"
+                      onClick={handleReset}
+                      title="Cuộc trò chuyện mới"
+                      aria-label="Cuộc trò chuyện mới"
+                    >
+                      <RotateCcw size={15} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="fchat-icon-btn"
-                    onClick={handleReset}
-                    title="Cuộc trò chuyện mới"
-                    aria-label="Cuộc trò chuyện mới"
+                    onClick={onClose}
+                    title="Đóng"
+                    aria-label="Đóng"
                   >
-                    <RotateCcw size={15} />
+                    <X size={17} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="fchat-icon-btn"
-                  onClick={onClose}
-                  title="Đóng"
-                  aria-label="Đóng"
-                >
-                  <X size={17} />
-                </button>
+                </div>
               </div>
             </div>
 

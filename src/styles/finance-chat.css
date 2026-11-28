@@ -89,6 +89,12 @@
   box-shadow: var(--shadow-modal);
   overflow: hidden;
   animation: fchatSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fchat-panel.is-dragging {
+  transition: none;
+  will-change: transform;
 }
 
 @keyframes fchatSlideUp {
@@ -104,12 +110,24 @@
 
 .fchat-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(5, 150, 105, 0.04));
+  touch-action: none;
+  user-select: none;
+}
+
+.fchat-drag-handle {
+  display: none;
+}
+
+.fchat-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
 }
 
 .fchat-header-title {
@@ -557,6 +575,19 @@
     border-left: none;
     border-right: none;
     border-bottom: none;
+  }
+
+  .fchat-header {
+    padding-top: 8px;
+  }
+
+  .fchat-drag-handle {
+    display: block;
+    width: 40px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.45);
+    margin: 0 auto 10px;
   }
 
   .fchat-input-bar {
