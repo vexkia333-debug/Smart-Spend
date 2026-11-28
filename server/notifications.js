@@ -252,21 +252,14 @@ export function formatDailyReportNotification(report) {
         ? `🌙 ${shortDate}: Chi ${fmtCompactVND(totalExpense)} | Thu +${fmtCompactVND(totalIncome)} · ${rating}`
         : `🌙 Chốt ngày ${shortDate}: -${fmtCompactVND(totalExpense)} · ${rating}`;
 
-      // Dòng 1: Top 2 danh mục + so sánh TB 7 ngày
+      // Dòng 1: Top 2 danh mục chi trong ngày
       const top2 = topCats
         .slice(0, 2)
         .map(([name, amt]) => `${name} ${fmtCompactVND(amt)}`)
         .join(', ');
-      const compTag = prevComp
-        ? prevComp.diffAmount > 0
-          ? ` (↑ hơn TB tuần ${fmtCompactVND(prevComp.diffAmount)})`
-          : prevComp.diffAmount < 0
-            ? ` (↓ thấp hơn TB tuần ${fmtCompactVND(prevComp.diffAmount)})`
-            : ''
-        : '';
       const line1 = top2
-        ? `📌 ${top2}${compTag}`
-        : `📌 ${txCount} giao dịch trong ngày${compTag}`;
+        ? `📌 ${top2}`
+        : `📌 ${txCount} giao dịch trong ngày`;
 
       // Dòng 2: Số dư + Quỹ tiết kiệm hiện có (hoặc tổng chi tháng)
       const balPart = typeof totalBalance === 'number'
@@ -287,7 +280,7 @@ export function formatDailyReportNotification(report) {
     }
 
     markdownText = `*${title}*\n\n` +
-      `💸 *Tổng chi*: ${fmtVND(totalExpense)}${prevComp ? ` (${prevComp.diffAmount >= 0 ? '↑' : '↓'} ${fmtCompactVND(prevComp.diffAmount)} so với ${prevComp.label})` : ''}\n` +
+      `💸 *Tổng chi*: ${fmtVND(totalExpense)}\n` +
       `💰 *Tổng thu*: ${fmtVND(totalIncome)}\n` +
       `⚖️ *Chênh lệch*: ${netFlow >= 0 ? '+' : '-'}${fmtVND(netFlow)} (${txCount} GD)\n` +
       (typeof totalBalance === 'number' ? `🏦 *Tổng số dư ví*: ${fmtVND(totalBalance)}\n` : '') +
@@ -541,4 +534,105 @@ export async function sendSavingsWithdrawNotification({ amount = 0, description 
   } catch (err) {
     console.warn('[Savings Withdraw Notification Error]:', err.message);
   }
+}
+
+/**
+ * Gửi thông báo nhắc người dùng hoàn thành phân loại các khoản PENDING trước khi phân tích báo cáo
+ */
+export async function sendPendingBeforeReportNotification({
+  period = 'DAY',
+  date = '',
+  dateLabel = '',
+  pendingTxs = []
+} = {}) {
+  const count = pendingTxs.length;
+  if (count === 0) return null;
+
+  const dateParts = String(date || '').split('-');
+  const shortDate = dateParts.length === 3 ? `${dateParts[2]}/${dateParts[1]}` : dateLabel;
+  let periodName = `ngày ${shortDate}`;
+  if (period === 'WEEK') {
+    periodName = `tuần ${String(dateLabel || '').replace(/\/\d{4}$/, '')}`;
+  } else if (period === 'MONTH') {
+    periodName = String(dateLabel || '').toLowerCase().startsWith('tháng')
+      ? String(dateLabel).toLowerCase()
+      : `tháng ${dateLabel}`;
+  }
+
+  const title = `⏳ Còn ${count} khoản cần xử lý trước khi chốt ${periodName}`;
+  const previewLines = pendingTxs.slice(0, 2).map((t) => {
+    const sign = t.type === 'INCOME' ? '+' : '-';
+    const source = t.account_name || t.bank_name || '';
+    const desc = t.description && t.description.trim() ? ` — ${t.description.trim().slice(0, 36)}` : '';
+    return `• ${sign}${fmtCompactVND(t.amount)}${source ? ` (${source})` : ''}${desc}`;
+  });
+  if (count > 2) {
+    previewLines.push(`• ...và ${count - 2} khoản khác chưa phân loại`);
+  }
+  previewLines.push('👉 Hoàn thành phân loại để hệ thống tự động phân tích & gửi báo cáo chuẩn xác nhé!');
+
+  const body = previewLines.join('\n');
+  const targetUrl = '/?tab=pending';
+  const results = { webPush: false, ntfy: false, macrodroid: false, telegram: false };
+
+  try {
+    const settingRows = await db
+      .prepare("SELECT key, value FROM settings WHERE key LIKE '%report%' OR key LIKE 'ntfy%' OR key LIKE 'telegram%' OR key LIKE 'macrodroid%'")
+      .all();
+    const settings = Object.fromEntries(settingRows.map((r) => [r.key, r.value]));
+
+    const wp = await sendWebPushNotificationToAll({
+      title,
+      body,
+      url: targetUrl,
+      tag: `smartspend-pending-report-${period}-${date}`,
+      data: { action: 'open-pending', period, date }
+    });
+    results.webPush = Boolean(wp?.sent > 0);
+
+    const ntfyTopic = settings.ntfy_topic || process.env.NTFY_TOPIC;
+    if (ntfyTopic && ntfyTopic !== 'smartspend_kienvu') {
+      const baseAppUrl = (settings.app_url || 'https://smart-spend-23th.onrender.com').replace(/\/$/, '');
+      const r = await fetch(`https://ntfy.sh/${encodeURIComponent(ntfyTopic)}`, {
+        method: 'POST',
+        headers: {
+          'Title': title,
+          'Priority': 'high',
+          'Tags': 'hourglass_flowing_sand,memo',
+          'Click': `${baseAppUrl}${targetUrl}`
+        },
+        body
+      }).catch(() => null);
+      results.ntfy = Boolean(r?.ok);
+    }
+
+    const macrodroidUrl = settings.macrodroid_webhook_url || process.env.MACRODROID_WEBHOOK_URL;
+    if (macrodroidUrl) {
+      const r = await fetch(macrodroidUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body, action: 'open-pending', period, date, pendingCount: count })
+      }).catch(() => null);
+      results.macrodroid = Boolean(r?.ok);
+    }
+
+    const tgToken = settings.telegram_bot_token || process.env.TELEGRAM_BOT_TOKEN;
+    const tgChatId = settings.telegram_chat_id || process.env.TELEGRAM_CHAT_ID;
+    if (tgToken && tgChatId) {
+      const r = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: tgChatId,
+          text: `*${title}*\n\n${body}`,
+          parse_mode: 'Markdown'
+        })
+      }).catch(() => null);
+      results.telegram = Boolean(r?.ok);
+    }
+  } catch (err) {
+    console.warn('[Pending Before Report Notification Error]:', err.message);
+  }
+
+  return { title, body, targetUrl, results };
 }

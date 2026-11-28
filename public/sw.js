@@ -114,6 +114,8 @@ self.addEventListener('notificationclick', (event) => {
           await client.focus();
           if (notifData.action === 'save-savings') {
             client.postMessage({ type: 'OPEN_SAVINGS_PROMPT', url: targetUrl });
+          } else if (notifData.action === 'open-pending') {
+            client.postMessage({ type: 'OPEN_PENDING_TAB', url: targetUrl });
           } else if (notifData.period) {
             client.postMessage({
               type: 'OPEN_PERIODIC_REPORT',

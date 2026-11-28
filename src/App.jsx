@@ -137,6 +137,7 @@ export default function App() {
       const reportParam = params.get('report')?.toUpperCase();
       const dateParam = params.get('date') || null;
       const actionParam = params.get('action');
+      const tabParam = params.get('tab');
       let shouldCleanUrl = false;
 
       if (reportParam && ['DAY', 'WEEK', 'MONTH'].includes(reportParam)) {
@@ -149,6 +150,11 @@ export default function App() {
       if (actionParam === 'save-savings') {
         setActiveTab('dashboard');
         params.delete('action');
+        shouldCleanUrl = true;
+      }
+      if (tabParam && ['dashboard', 'pending', 'transactions', 'settings'].includes(tabParam)) {
+        setActiveTab(tabParam);
+        params.delete('tab');
         shouldCleanUrl = true;
       }
       if (shouldCleanUrl) {
@@ -168,6 +174,8 @@ export default function App() {
         setShowDailyReportModal(true);
       } else if (msg?.type === 'OPEN_SAVINGS_PROMPT') {
         setActiveTab('dashboard');
+      } else if (msg?.type === 'OPEN_PENDING_TAB') {
+        setActiveTab('pending');
       }
     };
     navigator.serviceWorker.addEventListener('message', handleSwMessage);

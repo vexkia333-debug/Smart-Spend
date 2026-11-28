@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { db, seedInitialTransactions } from '../db.js';
 import { broadcastEvent } from '../services/sse.js';
 import { sendSalarySavingsPromptNotification, sendSavingsWithdrawNotification } from '../notifications.js';
+import { checkAndResumeDeferredReports } from '../services/reportService.js';
 
 const router = Router();
 
@@ -408,6 +409,7 @@ router.patch('/transactions/:id/categorize', async (req, res) => {
     `).get(id);
 
     broadcastEvent('TRANSACTION_UPDATED', updatedTx);
+    checkAndResumeDeferredReports().catch(() => {});
 
     res.json({ success: true, transaction: updatedTx });
   } catch (err) {
@@ -476,6 +478,7 @@ router.post('/transactions/:id/split', async (req, res) => {
       createdSplits.push(createdTx);
     }
 
+    checkAndResumeDeferredReports().catch(() => {});
     res.json({ success: true, updated: updatedFirst, created: createdSplits });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -509,6 +512,7 @@ router.patch('/transactions/:id/ignore', async (req, res) => {
     `).run(id);
 
     broadcastEvent('TRANSACTION_IGNORED', { id });
+    checkAndResumeDeferredReports().catch(() => {});
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -600,6 +604,7 @@ router.put('/transactions/:id', async (req, res) => {
     const updatedAcc2 = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(newAccountId);
     if (updatedAcc1) broadcastEvent('ACCOUNT_UPDATED', updatedAcc1);
     if (updatedAcc2 && newAccountId !== oldTx.account_id) broadcastEvent('ACCOUNT_UPDATED', updatedAcc2);
+    checkAndResumeDeferredReports().catch(() => {});
 
     res.json({ success: true, transaction: updatedTx });
   } catch (err) {
@@ -633,6 +638,7 @@ router.delete('/transactions/:id', async (req, res) => {
     broadcastEvent('TRANSACTION_DELETED', { id });
     const updatedAcc = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(oldTx.account_id);
     if (updatedAcc) broadcastEvent('ACCOUNT_UPDATED', updatedAcc);
+    checkAndResumeDeferredReports().catch(() => {});
 
     res.json({ success: true, message: 'Đã xóa giao dịch thành công' });
   } catch (err) {

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { getVietnamTimeParts, parseTxDateToISO } from '../utils/time.js';
 import { generatePeriodicAiReport, generateFallbackPeriodicReport } from '../gemini.js';
-import { dispatchDailyReportNotification } from '../notifications.js';
+import { dispatchDailyReportNotification, sendPendingBeforeReportNotification } from '../notifications.js';
 import { broadcastEvent } from './sse.js';
 
 const inFlightReportKeys = new Set();
@@ -202,6 +202,76 @@ export async function generateAndSavePeriodicReport({
       return iso >= startDate && iso <= endDate;
     });
 
+    // 2.1. Nếu chạy từ Cron tự động mà vẫn còn khoản PENDING trong kỳ -> nhắc người dùng xử lý trước khi phân tích
+    const pendingInPeriod = txs.filter((t) => t.status === 'PENDING');
+    if (pendingInPeriod.length > 0 && triggerSource.startsWith('CRON')) {
+      const deferKey = `deferred_report_${period}`;
+      let alreadyRemindedSameKey = false;
+      try {
+        const existingDefer = await db.prepare('SELECT value FROM settings WHERE key = ?').get(deferKey);
+        if (existingDefer?.value) {
+          const parsedDefer = JSON.parse(existingDefer.value);
+          if (parsedDefer?.cacheKey === cacheKey) {
+            alreadyRemindedSameKey = true;
+          }
+        }
+      } catch {}
+
+      if (!alreadyRemindedSameKey) {
+        const deferPayload = {
+          period,
+          date: targetDate,
+          cacheKey,
+          dateLabel,
+          startDate,
+          endDate,
+          remindedAt: new Date().toISOString()
+        };
+        await db.prepare(`
+          INSERT INTO settings (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        `).run(deferKey, JSON.stringify(deferPayload));
+
+        const reminder = await sendPendingBeforeReportNotification({
+          period,
+          date: targetDate,
+          dateLabel,
+          pendingTxs: pendingInPeriod
+        });
+
+        if (reminder) {
+          try {
+            await db.prepare(`
+              INSERT INTO notification_logs (id, title, body, actions_payload, status)
+              VALUES (?, ?, ?, ?, 'SENT')
+            `).run(
+              'log_' + crypto.randomUUID().slice(0, 8),
+              reminder.title,
+              reminder.body,
+              JSON.stringify({
+                triggerSource: `${triggerSource}_PENDING_GATE`,
+                period,
+                date: targetDate,
+                pendingCount: pendingInPeriod.length,
+                results: reminder.results
+              })
+            );
+          } catch {}
+        }
+        console.log(`[Auto Cron] ⏳ Tạm hoãn phân tích ${period} (${cacheKey}) vì còn ${pendingInPeriod.length} khoản PENDING — đã gửi thông báo nhắc xử lý.`);
+      }
+
+      return {
+        success: true,
+        deferred: true,
+        reason: 'PENDING_TRANSACTIONS',
+        pendingCount: pendingInPeriod.length,
+        period,
+        date: targetDate,
+        dateLabel
+      };
+    }
+
     const { totalIncome, totalExpense, netFlow, catMap, accMap } = computeReportMetrics(txs);
     const contextMetrics = await computeExtendedContext({
       period,
@@ -386,6 +456,60 @@ export async function generateAndSavePeriodicReport({
 
 export async function generateAndSaveDailyReport(date, opts = {}) {
   return generateAndSavePeriodicReport({ ...opts, period: 'DAY', date });
+}
+
+/**
+ * Kiểm tra xem có báo cáo định kỳ nào đang bị hoãn vì giao dịch PENDING không.
+ * Ngay khi toàn bộ khoản PENDING trong kỳ đó đã được xử lý xong, tự động phân tích & gửi báo cáo!
+ */
+export async function checkAndResumeDeferredReports() {
+  try {
+    const deferredRows = await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'deferred_report_%'").all();
+    if (!deferredRows || deferredRows.length === 0) return;
+
+    const allPending = await db.prepare("SELECT id, transaction_time, created_at FROM transactions WHERE status = 'PENDING'").all();
+    const todayIso = getVietnamTimeParts().isoDate;
+
+    for (const row of deferredRows) {
+      let meta = null;
+      try {
+        meta = JSON.parse(row.value);
+      } catch {
+        await db.prepare('DELETE FROM settings WHERE key = ?').run(row.key);
+        continue;
+      }
+
+      if (!meta?.period || !meta?.date || !meta?.startDate || !meta?.endDate) {
+        await db.prepare('DELETE FROM settings WHERE key = ?').run(row.key);
+        continue;
+      }
+
+      // Dọn các báo cáo hoãn quá cũ (> 7 ngày)
+      const ageDays = Math.floor((new Date(todayIso) - new Date(meta.endDate)) / 86400000);
+      if (ageDays > 7) {
+        await db.prepare('DELETE FROM settings WHERE key = ?').run(row.key);
+        continue;
+      }
+
+      const remainingInPeriod = allPending.filter((t) => {
+        const iso = parseTxDateToISO(t);
+        return iso >= meta.startDate && iso <= meta.endDate;
+      });
+
+      if (remainingInPeriod.length === 0 && !inFlightReportKeys.has(meta.cacheKey)) {
+        await db.prepare('DELETE FROM settings WHERE key = ?').run(row.key);
+        console.log(`[Auto Resume] ✅ Đã xử lý hết khoản PENDING của ${meta.period} (${meta.cacheKey}). Tự động phân tích & gửi báo cáo!`);
+        await generateAndSavePeriodicReport({
+          period: meta.period,
+          date: meta.date,
+          force: true,
+          triggerSource: 'CRON_AUTO_RESUMED'
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Check Deferred Reports Error]:', err.message);
+  }
 }
 
 /**
