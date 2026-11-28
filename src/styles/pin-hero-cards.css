@@ -1272,8 +1272,10 @@
 .savings-tx-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 3px;
+  flex-wrap: wrap;
+  row-gap: 5px;
+  column-gap: 6px;
+  margin-top: 5px;
   font-size: 0.72rem;
   color: var(--text-muted);
 }
@@ -1282,13 +1284,19 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.25;
 }
 
 .savings-tx-acc {
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--bg-subtle);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.25;
 }
 
 .savings-tx-right {
@@ -1315,11 +1323,14 @@
 .savings-type-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.25;
 }
 
 .savings-type-badge.is-deposit {
@@ -1356,10 +1367,35 @@
 
 @media (max-width: 640px) {
   .savings-history-summary {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .savings-summary-pill.is-total {
+    grid-column: 1 / -1;
   }
   .savings-quick-form-grid {
     grid-template-columns: 1fr;
+  }
+  .savings-tx-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 11px 12px;
+  }
+  .savings-tx-left {
+    width: 100%;
+  }
+  .savings-tx-desc {
+    white-space: normal;
+    word-break: break-word;
+  }
+  .savings-tx-meta {
+    margin-top: 6px;
+  }
+  .savings-tx-right {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-subtle);
   }
 }
 
