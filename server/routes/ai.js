@@ -2,6 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { parseTransactionWithGemini } from '../gemini.js';
+import { answerFinanceQuestion } from '../services/financeChatService.js';
 import { formatVietnamTxTime } from '../utils/time.js';
 import { broadcastEvent } from '../services/sse.js';
 import { sendSavingsWithdrawNotification } from '../notifications.js';
@@ -354,6 +355,33 @@ router.post('/parse-transaction', async (req, res) => {
   } catch (err) {
     console.error('Gemini error:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Chat hỏi đáp trực tiếp với dữ liệu tài chính (Read-only Tool-Calling + Local NLU Fallback)
+router.post('/chat', async (req, res) => {
+  try {
+    const { message, history = [] } = req.body || {};
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'Vui lòng nhập câu hỏi của bạn.' });
+    }
+    if (message.length > 500) {
+      return res.status(400).json({ error: 'Câu hỏi quá dài (tối đa 500 ký tự).' });
+    }
+
+    const keyRow = await db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
+    const apiKey = keyRow?.value || process.env.GEMINI_API_KEY || null;
+
+    const result = await answerFinanceQuestion({
+      message: message.trim(),
+      history: Array.isArray(history) ? history.slice(-6) : [],
+      apiKey
+    });
+
+    res.json(result);
+  } catch (err) {
+    console.error('[Finance Chat Error]:', err);
+    res.status(500).json({ error: err.message || 'Không thể xử lý câu hỏi tài chính lúc này.' });
   }
 });
 

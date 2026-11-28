@@ -25,6 +25,7 @@ import PinLockScreen from './components/modals/PinLockScreen.jsx';
 import EditTransactionModal from './components/modals/EditTransactionModal.jsx';
 import DailyReportModal from './components/modals/DailyReportModal.jsx';
 import DebtLoanModal from './components/modals/DebtLoanModal.jsx';
+import FinanceChatModal from './components/modals/FinanceChatModal.jsx';
 
 // Custom Hooks & Utilities
 import { useOfflineSync } from './hooks/useOfflineSync.js';
@@ -40,6 +41,7 @@ import {
 } from './utils/formatters.js';
 import { DEFAULT_QUICK_ACTIONS } from './constants/index.js';
 import './App.css';
+import './styles/finance-chat.css';
 
 export default function App() {
   const getInitialTab = () => {
@@ -128,6 +130,7 @@ export default function App() {
   // Transaction Editing & Daily Report States
   const [editingTx, setEditingTx] = useState(null);
   const [showDailyReportModal, setShowDailyReportModal] = useState(false);
+  const [showFinanceChat, setShowFinanceChat] = useState(false);
   const [reportModalConfig, setReportModalConfig] = useState({ period: 'DAY', date: null });
 
   // Hỗ trợ deep-link mở thẳng Báo cáo tài chính hoặc Tab Tổng quan khi chạm thông báo điện thoại
@@ -1286,6 +1289,15 @@ export default function App() {
         isAnalyzingAi={isAnalyzingAi}
         handleAnalyzeAi={handleAnalyzeAi}
         aiMessage={aiMessage}
+      />
+
+      <FinanceChatModal
+        isOpen={showFinanceChat}
+        onOpen={() => setShowFinanceChat(true)}
+        onClose={() => setShowFinanceChat(false)}
+        authFetch={authFetch}
+        formatVND={formatVND}
+        onEditTransaction={(tx) => setEditingTx(tx)}
       />
       </div>
     </>
