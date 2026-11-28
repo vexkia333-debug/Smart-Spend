@@ -4,7 +4,7 @@
   position: fixed;
   right: 22px;
   bottom: 24px;
-  z-index: 920;
+  z-index: 9100;
   width: 54px;
   height: 54px;
   border-radius: 50%;
@@ -62,7 +62,7 @@
 .fchat-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 10200;
   background: rgba(2, 10, 6, 0.65);
   backdrop-filter: blur(8px);
   display: flex;

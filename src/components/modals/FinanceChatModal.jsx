@@ -14,14 +14,6 @@ import { formatTxTime } from '../../utils/formatters.js';
 
 const SESSION_KEY = 'smartspend_finance_chat_v1';
 
-const SUGGESTED_QUESTIONS = [
-  'Tháng này tôi tiêu bao nhiêu cho cà phê và đi chơi?',
-  'Tuần này tôi tiêu nhiều nhất vào gì?',
-  'So sánh chi tiêu tháng này với tháng trước',
-  'Quỹ tiết kiệm và số dư các ví hiện tại?',
-  'Tháng này tôi trả hộ và thu hồi nợ bao nhiêu?'
-];
-
 /**
  * Render markdown rất nhẹ (**bold** và xuống dòng) an toàn tuyệt đối (không dangerouslySetInnerHTML)
  */
@@ -282,18 +274,6 @@ export default function FinanceChatModal({
                   <p>
                     Hỏi tự nhiên bằng tiếng Việt — hệ thống tự truy vấn sổ giao dịch, ví, nợ trả hộ và quỹ tiết kiệm của bạn.
                   </p>
-                  <div className="fchat-suggestions">
-                    {SUGGESTED_QUESTIONS.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        className="fchat-suggestion-chip"
-                        onClick={() => handleSend(q)}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               ) : (
                 <>
