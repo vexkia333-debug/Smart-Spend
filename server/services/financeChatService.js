@@ -197,27 +197,56 @@ function buildLocalToolPlan(message, categories, dh) {
     }];
   }
 
-  // 5. Nhận diện danh mục theo từ khóa phổ biến
-  const categoryIds = new Set();
-  const keywords = [];
-
-  const catHints = [
-    { patterns: ['ca phe', 'cafe', 'coffee', 'tra sua', 'do uong', 'nuoc'], catMatch: ['ca phe', 'do uong', 'coffee'] },
-    { patterns: ['di choi', 'giai tri', 'phim', 'musicbox', 'photoboot', 'karaoke', 'game'], catMatch: ['giai tri', 'phim'] },
-    { patterns: ['an uong', 'com', 'do an', 'an sang', 'an trua', 'an toi', 'bun', 'pho'], catMatch: ['com', 'do an', 'an uong'] },
-    { patterns: ['di chuyen', 'xang', 'grab', 'be', 'taxi', 'gui xe', 'xe'], catMatch: ['di chuyen', 'xang', 'xe'] },
-    { patterns: ['mua sam', 'shopee', 'lazada', 'quan ao', 'do dung'], catMatch: ['mua sam'] },
-    { patterns: ['tien nha', 'hoa don', 'dien', 'nuoc', 'mang', 'wifi'], catMatch: ['nha', 'hoa don', 'dien'] },
-    { patterns: ['suc khoe', 'thuoc', 'kham', 'benh vien'], catMatch: ['suc khoe', 'y te'] },
-    { patterns: ['hoc tap', 'sach', 'khoa hoc'], catMatch: ['hoc tap', 'sach'] }
+  // 5. Nhận diện từ khóa chi tiết (mục con cụ thể như "ăn sáng", "ăn trưa", "ăn tối", "trà sữa", "tiền nhà"...)
+  //    vs nhóm danh mục rộng ("cà phê và đi chơi", "ăn uống", "mua sắm"...)
+  const specificKeywords = [
+    { match: 'an sang', kw: 'ăn sáng' },
+    { match: 'an trua', kw: 'ăn trưa' },
+    { match: 'an toi', kw: 'ăn tối' },
+    { match: 'an khuya', kw: 'ăn khuya' },
+    { match: 'tra sua', kw: 'trà sữa' },
+    { match: 'banh trang', kw: 'bánh tráng' },
+    { match: 'mi tom', kw: 'mì' },
+    { match: 'che chieu', kw: 'chè' },
+    { match: 'tien nha', kw: 'tiền nhà' },
+    { match: 'tien dien', kw: 'điện' },
+    { match: 'tien nuoc', kw: 'nước' },
+    { match: 'musicbox', kw: 'musicbox' },
+    { match: 'photoboot', kw: 'photoboot' },
+    { match: 'grab', kw: 'grab' },
+    { match: 'shopee', kw: 'shopee' },
+    { match: 'lazada', kw: 'lazada' },
+    { match: 'gui xe', kw: 'gửi xe' },
+    { match: 'do xang', kw: 'xăng' }
   ];
 
-  for (const hint of catHints) {
-    if (hint.patterns.some((p) => norm.includes(p))) {
-      for (const c of categories) {
-        const cn = normalizeText(c.name);
-        if (hint.catMatch.some((m) => cn.includes(m))) {
-          categoryIds.add(c.id);
+  const foundSpecificKws = specificKeywords
+    .filter((item) => norm.includes(item.match))
+    .map((item) => item.kw);
+
+  const categoryIds = new Set();
+  const keywords = [...foundSpecificKws];
+
+  // Chỉ map sang danh mục cha rộng nếu KHÔNG phải câu hỏi mục con cụ thể
+  if (keywords.length === 0) {
+    const catHints = [
+      { patterns: ['ca phe', 'cafe', 'coffee', 'do uong'], catMatch: ['ca phe', 'do uong', 'coffee'] },
+      { patterns: ['di choi', 'giai tri', 'phim', 'karaoke', 'game'], catMatch: ['giai tri', 'phim'] },
+      { patterns: ['an uong', 'com', 'do an', 'tien an'], catMatch: ['com', 'do an', 'an uong'] },
+      { patterns: ['di chuyen', 'xang', 'taxi', 'xe'], catMatch: ['di chuyen', 'xang', 'xe'] },
+      { patterns: ['mua sam', 'quan ao', 'do dung'], catMatch: ['mua sam'] },
+      { patterns: ['nha cua', 'hoa don', 'wifi'], catMatch: ['nha', 'hoa don', 'dien'] },
+      { patterns: ['suc khoe', 'thuoc', 'kham', 'benh vien'], catMatch: ['suc khoe', 'y te'] },
+      { patterns: ['hoc tap', 'sach', 'khoa hoc'], catMatch: ['hoc tap', 'sach'] }
+    ];
+
+    for (const hint of catHints) {
+      if (hint.patterns.some((p) => norm.includes(p))) {
+        for (const c of categories) {
+          const cn = normalizeText(c.name);
+          if (hint.catMatch.some((m) => cn.includes(m))) {
+            categoryIds.add(c.id);
+          }
         }
       }
     }
@@ -255,7 +284,7 @@ function buildMetricsFromResults(toolResults) {
         value: `${r.txCount} GD`,
         tone: 'neutral'
       });
-      if (r.byCategory?.[0]) {
+      if (r.byCategory?.length >= 2 && r.byCategory[0]) {
         metrics.push({
           label: `Top: ${r.byCategory[0].name}`,
           value: fmtVND(r.byCategory[0].amount),
@@ -326,6 +355,24 @@ function buildMetricsFromResults(toolResults) {
   return metrics.slice(0, 4);
 }
 
+function formatRangeVN(startDate, endDate) {
+  if (!startDate && !endDate) return 'toàn thời gian';
+  const fmt = (iso) => {
+    const p = String(iso || '').split('-');
+    return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+  };
+  if (startDate === endDate) return `ngày ${fmt(startDate)}`;
+  // Nếu là trọn tháng (01 -> ngày cuối tháng cùng năm/tháng)
+  if (startDate?.endsWith('-01') && endDate && startDate.slice(0, 7) === endDate.slice(0, 7)) {
+    const [y, m] = startDate.split('-');
+    const lastDay = String(new Date(Number(y), Number(m), 0).getDate()).padStart(2, '0');
+    if (endDate.endsWith(`-${lastDay}`)) {
+      return `tháng ${Number(m)}/${y}`;
+    }
+  }
+  return `từ ${fmt(startDate)} đến ${fmt(endDate)}`;
+}
+
 /**
  * Formatter câu trả lời tiếng Việt nội bộ (dùng làm fallback khi Gemini bận)
  */
@@ -333,15 +380,13 @@ function buildFallbackReply(toolResults) {
   const lines = [];
   for (const r of toolResults) {
     if (r.tool === 'get_spending_summary') {
-      const rangeStr = r.startDate && r.endDate
-        ? (r.startDate === r.endDate ? `ngày ${r.startDate}` : `từ ${r.startDate} đến ${r.endDate}`)
-        : 'toàn thời gian';
+      const rangeStr = formatRangeVN(r.startDate, r.endDate);
       const verb = r.type === 'INCOME' ? 'thu nhập' : 'chi tiêu';
       if (r.txCount === 0) {
-        lines.push(`Không có giao dịch ${verb} nào khớp yêu cầu trong khoảng ${rangeStr}.`);
+        lines.push(`Không có giao dịch ${verb} nào khớp yêu cầu trong ${rangeStr}.`);
       } else {
-        lines.push(`Trong khoảng ${rangeStr}, tổng ${verb} là **${fmtVND(r.totalAmount)}** qua **${r.txCount} giao dịch**.`);
-        if (r.byCategory.length > 0) {
+        lines.push(`Trong **${rangeStr}**, tổng ${verb} khớp yêu cầu là **${fmtVND(r.totalAmount)}** qua **${r.txCount} giao dịch**.`);
+        if (r.byCategory.length >= 2) {
           const topStr = r.byCategory
             .slice(0, 4)
             .map((c) => `• **${c.name}**: ${fmtVND(c.amount)} (${c.count} GD, ${c.sharePct}%)`)
@@ -428,7 +473,9 @@ CÂU HỎI MỚI CỦA NGƯỜI DÙNG: """${cleanMessage}"""
 
 CHỌN 1 ĐẾN 2 TOOL PHÙ HỢP NHẤT TRONG 5 TOOL SAU:
 1. "get_spending_summary": { "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "categoryIds": [string], "keywords": [string], "type": "EXPENSE"|"INCOME"|"ALL" }
-   - Dùng cho câu hỏi tổng chi/thu theo thời gian, danh mục (VD: "cà phê và đi chơi" -> chọn cả id danh mục cà phê + giải trí), hoặc từ khóa.
+   - QUY TẮC QUAN TRỌNG giữa categoryIds và keywords:
+     * Chỉ dùng categoryIds (và để keywords: []) khi hỏi theo NHÓM DANH MỤC RỘNG (VD: "ăn uống", "cà phê và đi chơi", "mua sắm").
+     * Khi hỏi một MỤC CON CỤ THỂ bên trong danh mục (VD: "ăn sáng", "ăn trưa", "ăn tối", "trà sữa", "chè", "tiền nhà", "tiền điện", "musicbox", "photoboot", "grab", "shopee"): BẮT BUỘC đặt keywords (VD: ["ăn sáng"]) và để categoryIds: [] để lọc chính xác từng giao dịch có mô tả khớp từ khóa, TUYỆT ĐỐI KHÔNG chọn cả danh mục cha "Cơm & Đồ ăn".
 2. "search_transactions": { "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "keyword": string, "categoryIds": [string], "accountId": string|null, "type": "EXPENSE"|"INCOME"|"ALL", "sortBy": "amount_desc"|"date_desc", "limit": number }
    - Dùng khi hỏi liệt kê giao dịch cụ thể, giao dịch lớn nhất, hay tìm tên quán/người cụ thể.
 3. "compare_periods": { "periodALabel": string, "periodAStart": "YYYY-MM-DD", "periodAEnd": "YYYY-MM-DD", "periodBLabel": string, "periodBStart": "YYYY-MM-DD", "periodBEnd": "YYYY-MM-DD", "categoryIds": [string], "keywords": [string] }

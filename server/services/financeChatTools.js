@@ -91,17 +91,19 @@ function matchesCategoryOrKeyword(tx, categoryIds = [], keywords = []) {
   const hasKws = Array.isArray(keywords) && keywords.length > 0;
   if (!hasCats && !hasKws) return true;
 
-  const catMatch = hasCats && categoryIds.includes(tx.category_id);
-  if (catMatch) return true;
-
+  // Khi có từ khóa cụ thể (VD: "ăn sáng", "ăn tối", "trà sữa", "tiền nhà"):
+  // Bắt buộc mô tả phải khớp từ khóa; nếu truyền kèm categoryIds thì lọc AND
   if (hasKws) {
-    const hay = normalizeText(`${tx.description || ''} ${tx.category_name || ''} ${tx.raw_content || ''}`);
-    return keywords.some((kw) => {
+    const hay = normalizeText(`${tx.description || ''} ${tx.raw_content || ''}`);
+    const kwMatch = keywords.some((kw) => {
       const nkw = normalizeText(kw);
       return nkw && hay.includes(nkw);
     });
+    if (!kwMatch) return false;
+    return hasCats ? categoryIds.includes(tx.category_id) : true;
   }
-  return false;
+
+  return categoryIds.includes(tx.category_id);
 }
 
 /**
