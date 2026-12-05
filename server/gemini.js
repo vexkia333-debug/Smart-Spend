@@ -304,6 +304,10 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
 
   // 3. Bộ từ điển ngữ nghĩa Tiếng Việt mở rộng (so khớp theo ranh giới từ Unicode để tránh bắt nhầm nguyên âm/chữ ghép)
   if (type === 'INCOME') {
+    // Ưu tiên cao nhất: Rút tiền từ Quỹ tiết kiệm (trước cả lãi đầu tư & thu hồi nợ)
+    if (matchVnWords(lower, 'rút\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|lấy\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|phá\\s*hũ\\s*tiết\\s*kiệm|rút\\s*quỹ\\s*tiết\\s*kiệm|từ\\s*quỹ\\s*tiết\\s*kiệm')) {
+      return { categoryId: 'cat_savings_withdraw', matched: true };
+    }
     if (matchVnWords(lower, 'trả\\s*nợ|thu\\s*nợ|trả\\s*tiền|hoàn\\s*tiền|hoàn\\s*nợ|tiền\\s*ăn|bạn\\s*trả|chuyển\\s*trả')) {
       return { categoryId: 'cat_debt_collect', matched: true };
     }
@@ -313,7 +317,7 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
     if (matchVnWords(lower, 'thưởng|freelance|ngoài\\s*giờ|làm\\s*thêm|hoa\\s*hồng|dự\\s*án')) {
       return { categoryId: 'cat_freelance', matched: true };
     }
-    if (matchVnWords(lower, 'lãi|đầu\\s*tư|cổ\\s*phiếu|chứng\\s*khoán|cổ\\s*tức|tiết\\s*kiệm')) {
+    if (matchVnWords(lower, 'lãi\\s*tiết\\s*kiệm|lãi|đầu\\s*tư|cổ\\s*phiếu|chứng\\s*khoán|cổ\\s*tức')) {
       return { categoryId: 'cat_investment', matched: true };
     }
     return { categoryId: 'cat_debt_collect', matched: false };
@@ -328,9 +332,6 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   }
   if (matchVnWords(lower, 'rút\\s*tiền|rút\\s*atm|rút\\s*mặt|rút\\s*ví|đổi\\s*(?:sang\\s*)?tiền\\s*mặt|chuyển\\s*(?:sang\\s*)?tiền\\s*mặt|nạp\\s*ví\\s*tiền\\s*mặt')) {
     return { categoryId: 'cat_transfer_cash', matched: true };
-  }
-  if (matchVnWords(lower, 'rút\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|lấy\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|phá\\s*hũ\\s*tiết\\s*kiệm')) {
-    return { categoryId: 'cat_savings_withdraw', matched: true };
   }
   if (matchVnWords(lower, 'tiền\\s*tiết\\s*kiệm|gửi\\s*tiết\\s*kiệm|cất\\s*tiết\\s*kiệm|chuyển\\s*tiết\\s*kiệm|quỹ\\s*tiết\\s*kiệm|bỏ\\s*ống|trích\\s*tiết\\s*kiệm|tiết\\s*kiệm')) {
     return { categoryId: 'cat_savings', matched: true };
