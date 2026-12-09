@@ -73,12 +73,15 @@ export function parseBankNotification(text, title = '', appName = '') {
   }
 
   // Lọc thông báo tiếp thị, ưu đãi, quảng cáo không phải biến động số dư thực tế
-  const isMarketing = /\bBH\b|bảo hiểm|bao hiem|phao cứu trợ|cuu tro|thân vỏ|than vo|thuỷ kích|thuy kich|phí từ|phi tu|chỉ từ|chi tu|giá từ|gia tu|mua ngay|bảo vệ xe|bao ve xe|gói cước|goi cuoc|data 4g|data 5g|vay online|duyệt vay|duyet vay|khoản vay|khoan vay|hạn mức|han muc|mở ví trả sau|mo vi tra sau|ví trả sau|vi tra sau|nhận ngay voucher|nhan ngay voucher|tiêu trước trả sau|tieu truoc tra sau|quà tặng|qua tang|khuyến mãi|khuyen mai|ưu đãi|uu dai|voucher|hoàn tiền tới|hoan tien toi|trúng thưởng|trung thuong|quay số|quay so|tri ân|tri an|mở thẻ|mo the|tiết kiệm chỉ từ|tiet kiem|lãi suất|lai suat|đăng ký ngay|dang ky ngay|click để|click de|xem ngay|sắp hết hạn|sap het han/i.test(cleanText);
-  const hasSignedAmount = /(?:GD[:\s]*)?[+-]\s*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText) ||
+  const isMarketing = /\bBH\b|bảo hiểm|bao hiem|phao cứu trợ|cuu tro|thân vỏ|than vo|thuỷ kích|thuy kich|phí từ|phi tu|chỉ từ|chi tu|giá từ|gia tu|mua ngay|bảo vệ xe|bao ve xe|gói cước|goi cuoc|data 4g|data 5g|vay online|duyệt vay|duyet vay|khoản vay|khoan vay|hạn mức|han muc|mở ví trả sau|mo vi tra sau|ví trả sau|vi tra sau|nhận ngay voucher|nhan ngay voucher|tiêu trước trả sau|tieu truoc tra sau|quà tặng|qua tang|khuyến mãi|khuyen mai|ưu đãi|uu dai|voucher|hoàn tiền tới|hoan tien toi|trúng thưởng|trung thuong|quay số|quay so|tri ân|tri an|mở thẻ|mo the|tiết kiệm chỉ từ|tiet kiem|lãi suất|lai suat|đăng ký ngay|dang ky ngay|click để|click de|xem ngay|sắp hết hạn|sap het han|deal\s*hời|deal\s*hoi|săn\s*deal|san\s*deal|flash\s*sale|siêu\s*sale|sieu\s*sale|giảm\s*tới|giam\s*toi|giảm\s*đến|giam\s*den|giảm\s*ngay|giam\s*ngay|tặng\s*bạn|tang\s*ban|tặng\s*ngay|tang\s*ngay|lấy\s*mã|lay\s*ma|dùng\s*ngay|dung\s*ngay|mã\s*giảm|ma\s*giam|mã\s*ưu\s*đãi|ma\s*uu\s*dai|mua\s*\d+\s*\+\s*\d+|duy\s*nhất\s*từ|duy\s*nhat\s*tu|freeship|miễn\s*phí\s*vận\s*chuyển|khám\s*phá\s*ngay|trải\s*nghiệm\s*ngay|tham\s*gia\s*ngay|bật\s*ngay|mời\s*bạn|giới\s*thiệu\s*bạn/i.test(cleanText);
+  const hasSignedAmount = /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*(?:VND|VNĐ|d|đ|\$)?\s*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText) ||
+    /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*(?:VND|VNĐ|d|đ|\$)\s*[0-9]{1,12}\b/i.test(cleanText) ||
+    /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*[0-9]{1,12}\s*(?:VND|VNĐ|đ)\b/i.test(cleanText) ||
     /(?:số tiền giao dịch|so tien gd)[:\s]*[+-]?\s*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText);
-  const hasBalanceSignature = /(?:số dư|so du|sd)(?:\s+(?:cuối|cuoi|kha dung|khả dụng|hien tai|hiện tại))?[:\s]*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText);
+  const hasBalanceSignature = /(?:số dư|so du|sd)(?:\s+(?:cuối|cuoi|kha dung|khả dụng|hien tai|hiện tại))?[:\s]*(?:VND|VNĐ|d|đ|\$)?[:\s]*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText);
+  const hasTxSignature = hasSignedAmount || hasBalanceSignature || /(?:tài khoản|tai khoan|\btk\b|số tiền giao dịch|so tien gd|biến động số dư|bien dong so du)/i.test(cleanText);
 
-  if (isMarketing && (!hasSignedAmount || !hasBalanceSignature || /\bBH\b|bảo hiểm|bao hiem|ví trả sau|vi tra sau|duyệt vay|duyet vay|phao cứu trợ|cuu tro|thân vỏ/i.test(cleanText))) {
+  if (isMarketing && (!hasSignedAmount || !hasBalanceSignature || /\bBH\b|bảo hiểm|bao hiem|ví trả sau|vi tra sau|duyệt vay|duyet vay|phao cứu trợ|cuu tro|thân vỏ|deal\s*hời|lấy\s*mã|mua\s*\d+\s*\+\s*\d+|mã\s*giảm/i.test(cleanText))) {
     return {
       isIgnored: true,
       reason: 'PROMOTIONAL_NOTIFICATION',
@@ -86,16 +89,28 @@ export function parseBankNotification(text, title = '', appName = '') {
     };
   }
 
+  if (!hasTxSignature) {
+    return {
+      isIgnored: true,
+      reason: 'NON_TRANSACTION_NOTIFICATION',
+      rawContent: cleanText
+    };
+  }
+
   // 2. Xác định Loại: Thu (+) hay Chi (-)
-  if (/[+]|nhan duoc|cong tien|nhan tien|chuyen vao|tang|nap thanh cong|nap vao|nhan tu/i.test(cleanText)) {
+  if (/(?:^|[^0-9])[+]|nhan duoc|cong tien|nhan tien|chuyen vao|tang|nap thanh cong|nap vao|nhan tu/i.test(cleanText)) {
     type = 'INCOME';
-  } else if (/[-]|thanh toan|chuyen di|chuyen tien|tru tien|rut tien|giam|mua/i.test(cleanText)) {
+  } else if (/(?:^|[^0-9])[-]|thanh toan|chuyen di|chuyen tien|tru tien|rut tien|giam|mua/i.test(cleanText)) {
     type = 'EXPENSE';
   }
 
   // 3. Regex bóc tách số tiền
-  // Ưu tiên 1: Có dấu [+-] rõ ràng (ví dụ: -50,000VND, + VND 7, +500VND, +150.000d)
-  let amountMatch = cleanText.match(/(?:GD[:\s]*)?([+-]\s*(?:VND|VNĐ|d|đ|\$)?\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{1,12}))\s*(?:VND|VNĐ|d|đ|\$)?/i);
+  // Ưu tiên 1: Có dấu [+-] rõ ràng KHÔNG dính sau chữ số (tránh bắt nhầm "1+1", "2+1")
+  // - Có dấu chấm/phẩy hàng nghìn (VD: -50,000VND, +150.000d, -70,000)
+  // - HOẶC có đơn vị tiền tệ đi kèm ngay trước/sau (VD: + VND 7, +500VND)
+  let amountMatch = cleanText.match(/(?:^|[^0-9])(?:GD[:\s]*)?([+-]\s*(?:VND|VNĐ|d|đ|\$)?\s*[0-9]{1,3}(?:[.,][0-9]{3})+)\s*(?:VND|VNĐ|d|đ|\$)?/i) ||
+    cleanText.match(/(?:^|[^0-9])(?:GD[:\s]*)?([+-]\s*(?:VND|VNĐ|d|đ|\$)\s*[0-9]{1,12})\b/i) ||
+    cleanText.match(/(?:^|[^0-9])(?:GD[:\s]*)?([+-]\s*[0-9]{1,12})\s*(?:VND|VNĐ|đ)/i);
 
   // Loại trừ phần số dư trước khi tìm số tiền không có dấu [+-] để tránh nhầm số dư thành số tiền giao dịch
   const cleanWithoutBalance = cleanText.replace(/(?:SD|So du|Số dư)(?:\s+(?:cuối|cuoi|kha dung|khả dụng|hien tai|hiện tại))?[:\s]*(?:VND|VNĐ|d|đ|\$)?[:\s]*[0-9.,]+/gi, '');
