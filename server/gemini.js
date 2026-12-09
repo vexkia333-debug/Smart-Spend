@@ -342,6 +342,13 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   if (matchVnWords(lower, 'grab|xe\\s*ôm|xăng|đổ\\s*xăng|taxi|be|xanh\\s*sm|gửi\\s*xe|vé\\s*xe|thay\\s*nhớt|thay\\s*dầu|sửa\\s*xe|rửa\\s*xe|bơm\\s*xe|vá\\s*xe|trạm\\s*thu\\s*phí|vé\\s*tàu|vé\\s*máy\\s*bay|bus|buýt')) {
     return { categoryId: 'cat_transport', matched: true };
   }
+  // Nếu người dùng có danh mục riêng cho Làm đẹp & Chăm sóc cá nhân, ưu tiên định tuyến các khoản cắt tóc/làm đẹp vào đó
+  const beautyCat = Array.isArray(categories)
+    ? categories.find((c) => c.type === 'EXPENSE' && /làm\s*đẹp|chăm\s*sóc\s*cá\s*nhân/i.test(c.name || ''))
+    : null;
+  if (beautyCat && matchVnWords(lower, 'cắt\\s*tóc|gội\\s*đầu|làm\\s*tóc|uốn\\s*tóc|nhuộm\\s*tóc|cạo\\s*râu|spa|skincare|chăm\\s*sóc\\s*da|mỹ\\s*phẩm|son|kem\\s*chống\\s*nắng|sữa\\s*rửa\\s*mặt|làm\\s*móng|nail')) {
+    return { categoryId: beautyCat.id, matched: true };
+  }
   if (matchVnWords(lower, 'xà\\s*phòng|xà\\s*bông|dầu\\s*gội|sữa\\s*tắm|kem\\s*đánh\\s*răng|bàn\\s*chải|bột\\s*giặt|nước\\s*giặt|nước\\s*rửa|khăn\\s*giấy|giấy\\s*vệ\\s*sinh|mỹ\\s*phẩm|son|kem\\s*chống\\s*nắng|áo|quần|giày|dép|túi\\s*xách|mũ|nón|mua\\s*sắm|siêu\\s*thị|tạp\\s*hóa|bách\\s*hóa|winmart|circle\\s*k|shopee|tiki|lazada|tiktok|tiệm|cắt\\s*tóc|gội\\s*đầu|móc\\s*khóa')) {
     return { categoryId: 'cat_shopping', matched: true };
   }
