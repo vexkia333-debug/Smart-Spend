@@ -124,10 +124,17 @@ export function runGetSpendingSummary(snapshot, args = {}) {
     endDate = null,
     categoryIds = [],
     keywords = [],
+    accountId = null,
     type = 'EXPENSE' // 'EXPENSE' | 'INCOME' | 'ALL'
   } = args;
 
-  const inRange = filterByDateRange(snapshot.transactions, startDate, endDate);
+  let inRange = filterByDateRange(snapshot.transactions, startDate, endDate);
+  let accountName = null;
+  if (accountId) {
+    const accObj = snapshot.accounts.find((a) => a.id === accountId);
+    accountName = accObj?.name || accountId;
+    inRange = inRange.filter((tx) => tx.account_id === accountId);
+  }
   const hasFilter = (categoryIds?.length > 0) || (keywords?.length > 0);
 
   let matched = inRange.filter((tx) => {
@@ -181,6 +188,8 @@ export function runGetSpendingSummary(snapshot, args = {}) {
     tool: 'get_spending_summary',
     startDate,
     endDate,
+    accountId,
+    accountName,
     type,
     totalAmount,
     totalExpense,
@@ -257,7 +266,8 @@ export function runComparePeriods(snapshot, args = {}) {
     periodBStart,
     periodBEnd,
     categoryIds = [],
-    keywords = []
+    keywords = [],
+    accountId = null
   } = args;
 
   const sumA = runGetSpendingSummary(snapshot, {
@@ -265,6 +275,7 @@ export function runComparePeriods(snapshot, args = {}) {
     endDate: periodAEnd,
     categoryIds,
     keywords,
+    accountId,
     type: 'EXPENSE'
   });
   const sumB = runGetSpendingSummary(snapshot, {
@@ -272,17 +283,20 @@ export function runComparePeriods(snapshot, args = {}) {
     endDate: periodBEnd,
     categoryIds,
     keywords,
+    accountId,
     type: 'EXPENSE'
   });
 
   const incA = runGetSpendingSummary(snapshot, {
     startDate: periodAStart,
     endDate: periodAEnd,
+    accountId,
     type: 'INCOME'
   });
   const incB = runGetSpendingSummary(snapshot, {
     startDate: periodBStart,
     endDate: periodBEnd,
+    accountId,
     type: 'INCOME'
   });
 

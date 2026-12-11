@@ -107,8 +107,27 @@ function getDateHelpers(todayIso) {
 /**
  * Local NLU Fallback: phân tích câu hỏi tiếng Việt thành tool plan khi không có Gemini hoặc API quá tải
  */
-function buildLocalToolPlan(message, categories, dh) {
+function buildLocalToolPlan(message, categories, accounts, dh) {
   const norm = normalizeText(message);
+
+  // Nhận diện tài khoản / ví nếu người dùng nhắc cụ thể (VD: Viettel Money, Techcombank, Agribank, Tiền mặt)
+  let detectedAccountId = null;
+  if (Array.isArray(accounts)) {
+    for (const acc of accounts) {
+      const accNorm = normalizeText(acc.name || '');
+      const codeNorm = normalizeText(acc.bank_code || '');
+      if ((accNorm && norm.includes(accNorm)) || (codeNorm && codeNorm.length >= 3 && norm.includes(codeNorm))) {
+        detectedAccountId = acc.id;
+        break;
+      }
+    }
+    if (!detectedAccountId) {
+      if (norm.includes('viettel')) detectedAccountId = accounts.find((a) => normalizeText(a.name).includes('viettel'))?.id || null;
+      else if (norm.includes('techcom') || /\btcb\b/.test(norm)) detectedAccountId = accounts.find((a) => normalizeText(a.name).includes('techcom'))?.id || null;
+      else if (norm.includes('agri')) detectedAccountId = accounts.find((a) => normalizeText(a.name).includes('agri'))?.id || null;
+      else if (norm.includes('tien mat')) detectedAccountId = accounts.find((a) => a.id === 'acc_cash' || normalizeText(a.name).includes('tien mat'))?.id || null;
+    }
+  }
 
   // 1. Xác định khoảng thời gian
   let startDate = dh.thisMonthStart;
@@ -281,6 +300,7 @@ function buildLocalToolPlan(message, categories, dh) {
       endDate,
       categoryIds: [...categoryIds],
       keywords,
+      accountId: detectedAccountId,
       type: isIncomeQuery ? 'INCOME' : 'EXPENSE',
       periodLabel
     }
@@ -403,10 +423,11 @@ function buildFallbackReply(toolResults) {
     if (r.tool === 'get_spending_summary') {
       const rangeStr = formatRangeVN(r.startDate, r.endDate);
       const verb = r.type === 'INCOME' ? 'thu nhập' : 'chi tiêu';
+      const accStr = r.accountName ? ` qua **${r.accountName}**` : '';
       if (r.txCount === 0) {
-        lines.push(`Không có giao dịch ${verb} nào khớp yêu cầu trong ${rangeStr}.`);
+        lines.push(`Không có giao dịch ${verb} nào${accStr} khớp yêu cầu trong ${rangeStr}.`);
       } else {
-        lines.push(`Trong **${rangeStr}**, tổng ${verb} khớp yêu cầu là **${fmtVND(r.totalAmount)}** qua **${r.txCount} giao dịch**.`);
+        lines.push(`Trong **${rangeStr}**, tổng ${verb}${accStr} là **${fmtVND(r.totalAmount)}** qua **${r.txCount} giao dịch**.`);
         if (r.byCategory.length >= 2) {
           const topStr = r.byCategory
             .slice(0, 4)
@@ -501,13 +522,14 @@ ${safeHistory ? `NGỮ CẢNH HỘI THOẠI GẦN NHẤT:\n${safeHistory}\n` : '
 CÂU HỎI MỚI CỦA NGƯỜI DÙNG: """${cleanMessage}"""
 
 CHỌN 1 ĐẾN 2 TOOL PHÙ HỢP NHẤT TRONG 5 TOOL SAU:
-1. "get_spending_summary": { "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "categoryIds": [string], "keywords": [string], "type": "EXPENSE"|"INCOME"|"ALL" }
-   - QUY TẮC QUAN TRỌNG giữa categoryIds và keywords:
+1. "get_spending_summary": { "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "categoryIds": [string], "keywords": [string], "accountId": string|null, "type": "EXPENSE"|"INCOME"|"ALL" }
+   - QUY TẮC QUAN TRỌNG:
+     * Nếu người dùng hỏi theo TÀI KHOẢN / VÍ / NGÂN HÀNG cụ thể (VD: "qua Viettel Money", "bằng Techcombank", "ví tiền mặt", "Agribank"): BẮT BUỘC điền đúng "accountId" từ danh sách TÀI KHOẢN / VÍ HIỆN CÓ ở trên.
      * Chỉ dùng categoryIds (và để keywords: []) khi hỏi theo NHÓM DANH MỤC RỘNG (VD: "ăn uống", "cà phê và đi chơi", "mua sắm").
      * Khi hỏi một MỤC CON CỤ THỂ bên trong danh mục (VD: "ăn sáng", "ăn trưa", "ăn tối", "trà sữa", "chè", "tiền nhà", "tiền điện", "musicbox", "photoboot", "grab", "shopee"): BẮT BUỘC đặt keywords (VD: ["ăn sáng"]) và để categoryIds: [] để lọc chính xác từng giao dịch có mô tả khớp từ khóa, TUYỆT ĐỐI KHÔNG chọn cả danh mục cha "Cơm & Đồ ăn".
 2. "search_transactions": { "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "keyword": string, "categoryIds": [string], "accountId": string|null, "type": "EXPENSE"|"INCOME"|"ALL", "sortBy": "amount_desc"|"date_desc", "limit": number }
    - Dùng khi hỏi liệt kê giao dịch cụ thể, giao dịch lớn nhất, hay tìm tên quán/người cụ thể.
-3. "compare_periods": { "periodALabel": string, "periodAStart": "YYYY-MM-DD", "periodAEnd": "YYYY-MM-DD", "periodBLabel": string, "periodBStart": "YYYY-MM-DD", "periodBEnd": "YYYY-MM-DD", "categoryIds": [string], "keywords": [string] }
+3. "compare_periods": { "periodALabel": string, "periodAStart": "YYYY-MM-DD", "periodAEnd": "YYYY-MM-DD", "periodBLabel": string, "periodBStart": "YYYY-MM-DD", "periodBEnd": "YYYY-MM-DD", "categoryIds": [string], "keywords": [string], "accountId": string|null }
    - Dùng khi so sánh 2 khoảng thời gian (tháng này vs tháng trước, tuần này vs tuần trước).
 4. "get_accounts_and_savings": {}
    - Dùng khi hỏi số dư các ví, tổng tiền hiện có, hoặc quỹ tiết kiệm hiện tại.
@@ -536,7 +558,7 @@ Trả về DUY NHẤT một JSON hợp lệ:
   }
 
   if (!plannedCalls || plannedCalls.length === 0) {
-    plannedCalls = buildLocalToolPlan(cleanMessage, snapshot.categories, dh);
+    plannedCalls = buildLocalToolPlan(cleanMessage, snapshot.categories, snapshot.accounts, dh);
   }
 
   // BƯỚC 2: Chạy các Read-only Tools trực tiếp trên dữ liệu thật
