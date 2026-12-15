@@ -11,22 +11,25 @@ try {
   process.loadEnvFile?.();
 } catch { }
 
-// Thông tin Turso Cloud mặc định (Đảm bảo Render luôn kết nối Database vĩnh viễn kể cả khi chưa cấu hình thủ công qua Dashboard)
-const DEFAULT_TURSO_URL = 'libsql://smartspend-kienvu.aws-ap-northeast-1.turso.io';
-const DEFAULT_TURSO_AUTH_TOKEN = 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTE4NjMxNDUsImlkIjoiMDFhMTMzMTMtZTcwMS03ZTRlLTk2YWMtOGRmMGYwMzg1OGQyIiwia2lkIjoiVGxERFZSUG4yZlFZTmRiaTRUcm9RRElVczY3WnA3aXpCMXVMNzQ1eDQ0NCIsInJpZCI6IjI2MmExODgwLWZlYjgtNDYyYS04OTg5LTVhZmI3ZmIyZGI5NyJ9.osOtmrTrKFH1sp9S9aJg7R6aTfh2v4Y5v9MHpAjGXRvNIFph4XlgykfUV-gJKn0_uLoZElwTQ42WmPf-3kywAQ';
-
-const TURSO_URL = process.env.TURSO_DATABASE_URL || DEFAULT_TURSO_URL;
-const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN || DEFAULT_TURSO_AUTH_TOKEN;
+// Đọc cấu hình Turso Cloud từ biến môi trường (.env ở local hoặc Environment Variables trên Render Dashboard)
+const TURSO_URL = process.env.TURSO_DATABASE_URL?.trim() || '';
+const TURSO_AUTH_TOKEN = process.env.TURSO_AUTH_TOKEN?.trim() || '';
 
 let client;
 
 if (TURSO_URL) {
+  if (!TURSO_AUTH_TOKEN) {
+    throw new Error('[Database] Thiếu biến môi trường TURSO_AUTH_TOKEN khi sử dụng TURSO_DATABASE_URL.');
+  }
   console.log(`[Database] Đang kết nối Turso Cloud: ${TURSO_URL}`);
   client = createClient({
     url: TURSO_URL,
     authToken: TURSO_AUTH_TOKEN,
   });
 } else {
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[Database] Cảnh báo: Chưa cấu hình TURSO_DATABASE_URL trên production, đang dùng SQLite cục bộ.');
+  }
   const dataDir = path.join(__dirname, '..', 'data');
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
