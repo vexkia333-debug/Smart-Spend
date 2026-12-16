@@ -324,7 +324,7 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   }
 
   // Đặt nhóm Công nợ & Đổi/Rút tiền mặt lên trước chi tiêu thông thường để không bị bắt nhầm sang đồ ăn/khác
-  if (matchVnWords(lower, 'cho\\s*vay|cho\\s*mượn|trả\\s*hộ|chi\\s*hộ|ứng\\s*trước|mượn\\s*tiền|vay\\s*tiền|cho\\s+[\\p{L}\\s]{1,25}?\\s+(?:vay|mượn)')) {
+  if (matchVnWords(lower, 'cho\\s*vay|cho\\s*mượn|trả\\s*hộ|chi\\s*hộ|ứng\\s*trước|mượn\\s*tiền|vay\\s*tiền|cho\\s+[\\p{L}\\s]{1,25}?\\s+(?:vay|mượn)|(?:trả|mua|đóng)\\s+[\\p{L}\\s]{1,22}?\\s+hộ')) {
     return { categoryId: 'cat_loan', matched: true };
   }
   if (matchVnWords(lower, 'trả\\s*nợ|hoàn\\s*nợ|thanh\\s*toán\\s*nợ|trả\\s*tiền\\s*vay|trả\\s*tiền\\s*mượn')) {
@@ -339,7 +339,7 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   if (matchVnWords(lower, 'đền|phạt|bồi\\s*thường|mất\\s*vé|làm\\s*mất|rơi\\s*tiền|ủng\\s*hộ|từ\\s*thiện|mừng\\s*cưới|phong\\s*bì|đi\\s*đám')) {
     return { categoryId: 'cat_other_expense', matched: true };
   }
-  if (matchVnWords(lower, 'grab|xe\\s*ôm|xăng|đổ\\s*xăng|taxi|be|xanh\\s*sm|gửi\\s*xe|vé\\s*xe|thay\\s*nhớt|thay\\s*dầu|sửa\\s*xe|rửa\\s*xe|bơm\\s*xe|vá\\s*xe|trạm\\s*thu\\s*phí|vé\\s*tàu|vé\\s*máy\\s*bay|bus|buýt')) {
+  if (matchVnWords(lower, 'grab|xe\\s*ôm|xăng|đổ\\s*xăng|đổ\\s*săng|săng\\s*xe|taxi|be|xanh\\s*sm|gửi\\s*xe|vé\\s*xe|thay\\s*nhớt|thay\\s*dầu|sửa\\s*xe|rửa\\s*xe|bơm\\s*xe|vá\\s*xe|trạm\\s*thu\\s*phí|vé\\s*tàu|vé\\s*máy\\s*bay|bus|buýt')) {
     return { categoryId: 'cat_transport', matched: true };
   }
   // Nếu người dùng có danh mục riêng cho Làm đẹp & Chăm sóc cá nhân, ưu tiên định tuyến các khoản cắt tóc/làm đẹp vào đó
@@ -361,7 +361,7 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   if (matchVnWords(lower, 'cơm|bún|phở|ăn|bánh|thịt|cá|trứng|sữa|rau|củ|quả|trái\\s*cây|hoa\\s*quả|ăn\\s*trưa|ăn\\s*tối|ăn\\s*sáng|bữa\\s*trưa|bữa\\s*tối|bữa\\s*sáng|cơm\\s*trưa|cơm\\s*tối|cơm\\s*sáng|quán\\s*ăn|mì|miến|cháo|lẩu|nướng|hủ\\s*tiếu|xôi|chè|đồ\\s*ăn|ăn\\s*vặt|ốc|nem|gà\\s*rán|pizza|kfc|lotteria|jollibee|đi\\s*chợ')) {
     return { categoryId: 'cat_food', matched: true };
   }
-  if (matchVnWords(lower, 'tiền\\s*điện|tiền\\s*nước|internet|wifi|rác|hóa\\s*đơn|mạng|4g|5g|nạp\\s*thẻ|thẻ\\s*điện\\s*thoại|cước\\s*viễn\\s*thông|viettel|vinaphone|mobifone')) {
+  if (matchVnWords(lower, 'tiền\\s*điện|tiền\\s*nước|internet|wifi|rác|hóa\\s*đơn|mạng|4g|5g|nạp\\s*thẻ|thẻ\\s*điện\\s*thoại|cước\\s*viễn\\s*thông|viettel|vinaphone|mobifone|google\\s*(?:pro|one|ai|workspace)|chatgpt|claude|icloud|phí\\s*dịch\\s*vụ\\s*ngân\\s*hàng|phí\\s*sms|thuê\\s*bao')) {
     return { categoryId: 'cat_bills', matched: true };
   }
   if (matchVnWords(lower, 'thuốc|tiền\\s*thuốc|nhà\\s*thuốc|pharmacity|long\\s*châu|an\\s*khang|bệnh\\s*viện|khám|nha\\s*khoa|y\\s*tế|viện\\s*phí|vitamin')) {

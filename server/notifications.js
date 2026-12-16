@@ -139,6 +139,9 @@ export function formatDailyReportNotification(report) {
   const anomalies = Array.isArray(aiEvaluation?.anomalies) ? aiEvaluation.anomalies : [];
   const hasAnomalies = anomalies.length > 0 && !anomalies[0].toLowerCase().includes('không phát hiện');
   const highlights = Array.isArray(aiEvaluation?.highlights) ? aiEvaluation.highlights : [];
+  const suggestedEdits = Array.isArray(aiEvaluation?.suggestedEdits)
+    ? aiEvaluation.suggestedEdits.filter((e) => e && e.txDescription && e.suggestedCategory)
+    : [];
 
   const topCats = Object.entries(categoryBreakdown || {})
     .filter(([, amt]) => Number(amt) > 0)
@@ -277,6 +280,16 @@ export function formatDailyReportNotification(report) {
       const line3 = `💡 ${compactHook || 'Chạm để xem chi tiết báo cáo cuối ngày.'}${pendingTag}`;
 
       summaryLines = [line1, line2, line3];
+
+      // Dòng 4 (nếu có): Đề xuất đổi danh mục cho các khoản nghi ngờ xếp nhầm
+      if (suggestedEdits.length > 0) {
+        const first = suggestedEdits[0];
+        const shortDesc = first.txDescription.length > 26
+          ? first.txDescription.slice(0, 24).trimEnd() + '…'
+          : first.txDescription;
+        const moreTag = suggestedEdits.length > 1 ? ` (+${suggestedEdits.length - 1} khoản)` : '';
+        summaryLines.push(`🔄 Đổi danh mục: "${shortDesc}" → ${first.suggestedCategory}${moreTag}`);
+      }
     }
 
     markdownText = `*${title}*\n\n` +
@@ -287,6 +300,9 @@ export function formatDailyReportNotification(report) {
       `\n🌟 *Đánh giá*: ${rating}\n` +
       `📝 *Tổng quan*: ${aiEvaluation?.overview || 'Đã phân tích toàn bộ giao dịch trong ngày.'}\n\n` +
       (hasAnomalies ? `⚠️ *Khoản nghi vấn/bất thường*:\n${anomalies.map(a => `• ${a}`).join('\n')}\n\n` : '') +
+      (suggestedEdits.length > 0
+        ? `🔄 *Đề xuất đổi danh mục*:\n${suggestedEdits.map(e => `• "${e.txDescription}": ${e.currentCategory || 'Hiện tại'} → *${e.suggestedCategory}*${e.reason ? ` (${e.reason})` : ''}`).join('\n')}\n\n`
+        : '') +
       (aiEvaluation?.advice ? `💡 *Lời khuyên ngày mai*: ${aiEvaluation.advice}\n` : '');
   }
 
