@@ -42,6 +42,7 @@ import {
 import { DEFAULT_QUICK_ACTIONS } from './constants/index.js';
 import './App.css';
 import './styles/finance-chat.css';
+import './styles/debt-tracker.css';
 
 export default function App() {
   const getInitialTab = () => {
