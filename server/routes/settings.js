@@ -8,11 +8,14 @@ router.get('/', async (req, res) => {
   try {
     const row = await db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
     const goalRow = await db.prepare("SELECT value FROM settings WHERE key = 'monthly_budget_goal'").get();
-    const hasKey = Boolean(row && row.value);
-    const maskedKey = hasKey ? row.value.slice(0, 6) + '...' + row.value.slice(-4) : '';
+    const envKey = (process.env.GEMINI_API_KEY || '').trim();
+    const effectiveKey = envKey || (row?.value || '').trim();
+    const hasKey = Boolean(effectiveKey);
+    const maskedKey = hasKey ? effectiveKey.slice(0, 6) + '...' + effectiveKey.slice(-4) : '';
+    const keySource = envKey ? 'ENV' : (row?.value ? 'DB' : 'NONE');
     const parsedGoal = Number(goalRow?.value);
     const monthlyBudgetGoal = Number.isFinite(parsedGoal) && parsedGoal > 0 ? parsedGoal : 500000;
-    res.json({ hasGeminiKey: hasKey, maskedKey, monthlyBudgetGoal });
+    res.json({ hasGeminiKey: hasKey, maskedKey, keySource, monthlyBudgetGoal });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

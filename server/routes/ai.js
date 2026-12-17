@@ -25,7 +25,7 @@ router.post('/parse-transaction', async (req, res) => {
       db.prepare('SELECT * FROM auto_rules').all()
     ]);
 
-    const apiKey = (keyRow?.value || process.env.GEMINI_API_KEY || '').trim() || null;
+    const apiKey = (process.env.GEMINI_API_KEY || keyRow?.value || '').trim() || null;
 
     const parsed = await parseTransactionWithGemini(text, categories, apiKey, {
       forceCash,
@@ -367,7 +367,7 @@ router.post('/chat', async (req, res) => {
     }
 
     const keyRow = await db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
-    const apiKey = keyRow?.value || process.env.GEMINI_API_KEY || null;
+    const apiKey = (process.env.GEMINI_API_KEY || keyRow?.value || '').trim() || null;
 
     const result = await answerFinanceQuestion({
       message: message.trim(),

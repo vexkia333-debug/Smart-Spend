@@ -323,7 +323,7 @@ export async function generateAndSavePeriodicReport({
     }
 
     const keyRow = await db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
-    const apiKey = keyRow?.value || process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || keyRow?.value || '').trim() || null;
 
     const allCategories = await db.prepare('SELECT id, name, type FROM categories').all();
 
