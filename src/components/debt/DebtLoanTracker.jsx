@@ -21,10 +21,10 @@ function normalizePersonName(name) {
 
 function cleanExtractedName(raw) {
   if (!raw) return '';
-  // Cắt bỏ các phần giải thích phía sau tên người (VD: "Tân để mua..." -> "Tân", "Lương tiền sash" -> "Lương")
+  // Lưu ý: KHÔNG dùng \b với tiếng Việt có dấu (đ, ệ, ơ...) vì JS \b chỉ hiểu ASCII
   const cleaned = raw
     .trim()
-    .split(/\s+(?:để|mua|tiền|đi|cho|với|về|hôm|ngày|tháng|làm|ăn|uống|trả|cơm|sash)\b/i)[0]
+    .split(/\s+(?:để|mua|tiền|đi|cho|với|về|hôm|ngày|tháng|làm|ăn|uống|trả|cơm|sash)(?:$|\s|[,.;:!?])/i)[0]
     .replace(/[,.;:!?]+$/g, '')
     .trim();
   // Giới hạn tối đa 3 từ để tránh lấy nhầm cả câu mô tả dài làm tên người
@@ -92,7 +92,7 @@ function extractBorrowerInfo(desc, isLoan = false) {
   if (m && m[1]) {
     const core = m[1]
       .trim()
-      .split(/\s+(?:tốt\s*nghiệp|tháng|ngày|hôm|cho|của|ở|tại)\b/i)[0]
+      .split(/\s+(?:tốt\s*nghiệp|tháng|ngày|hôm|cho|của|ở|tại)(?:$|\s|[,.;:!?])/i)[0]
       .trim();
     const coreWords = core.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
     if (coreWords) {
