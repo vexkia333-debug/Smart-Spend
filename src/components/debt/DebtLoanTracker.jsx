@@ -125,6 +125,70 @@ function extractBorrowerInfo(desc, isLoan = false) {
   return { name: d, isMisc: true };
 }
 
+/**
+ * Tính dư nợ theo từng đợt theo dòng thời gian (Chronological Running Balance):
+ * - Khi đang có nợ (currentDebt > 0) mà người vay trả vượt gốc: chốt tất toán đợt cũ (currentDebt = 0),
+ *   phần vượt được khóa vào interestEarned (lãi/cảm ơn), KHÔNG cấn trừ vào khoản vay đợt mới về sau.
+ * - Khi chưa có nợ (currentDebt === 0) mà nhận tiền trước (VD: gửi 350k nhờ mua hộ 300k):
+ *   giữ tạm ở advanceCredit để cấn trừ cho khoản chi hộ ngay sau đó.
+ */
+function computePersonDebtCycles(txs = []) {
+  const chronological = [...txs].sort((a, b) => {
+    const tA = parseTxDate(a.transaction_time, a.created_at).getTime() || 0;
+    const tB = parseTxDate(b.transaction_time, b.created_at).getTime() || 0;
+    return tA - tB;
+  });
+
+  let currentDebt = 0;
+  let advanceCredit = 0;
+  let interestEarned = 0;
+  const openLoans = [];
+  const loanStatusMap = {};
+
+  for (const tx of chronological) {
+    const amt = Number(tx.amount || 0);
+    if (tx.category_id === 'cat_loan') {
+      let rem = amt;
+      if (advanceCredit > 0) {
+        const used = Math.min(advanceCredit, rem);
+        advanceCredit -= used;
+        rem -= used;
+      }
+      currentDebt += rem;
+      const entry = { id: tx.id, amount: amt, remaining: rem };
+      loanStatusMap[tx.id] = entry;
+      if (rem > 0) openLoans.push(entry);
+    } else {
+      // cat_debt_collect
+      if (currentDebt > 0) {
+        let pay = amt;
+        while (pay > 0 && openLoans.length > 0) {
+          const head = openLoans[0];
+          const applied = Math.min(head.remaining, pay);
+          head.remaining -= applied;
+          pay -= applied;
+          if (head.remaining <= 0) openLoans.shift();
+        }
+        if (amt >= currentDebt) {
+          interestEarned += amt - currentDebt;
+          currentDebt = 0;
+        } else {
+          currentDebt -= amt;
+        }
+      } else {
+        advanceCredit += amt;
+      }
+    }
+  }
+
+  return {
+    balance: currentDebt,
+    interestEarned,
+    advanceCredit,
+    loanStatusMap
+  };
+}
+
 export default function DebtLoanTracker({
   transactions = [],
   onEditTransaction
@@ -150,7 +214,7 @@ export default function DebtLoanTracker({
   }, [transactions]);
 
   // Nhóm theo người liên quan & tách riêng khoản thu hồi/hoàn tiền lẻ không gắn tên người
-  const { peopleSummary, miscCollects, peopleMap } = useMemo(() => {
+  const { peopleSummary, miscCollects, peopleMap, loanStatusMap } = useMemo(() => {
     const map = {};
     const misc = [];
 
@@ -182,12 +246,19 @@ export default function DebtLoanTracker({
       map[person].txs.push(t);
     });
 
+    const allLoanStatuses = {};
     const summary = Object.values(map)
       .map((p) => {
-        const balance = Math.max(0, p.lent - p.collected);
-        const overpaid = p.lent > 0 && p.collected > p.lent ? p.collected - p.lent : 0;
-        const isSettled = p.lent > 0 && p.collected >= p.lent;
-        return { ...p, balance, overpaid, isSettled };
+        const cycle = computePersonDebtCycles(p.txs);
+        Object.assign(allLoanStatuses, cycle.loanStatusMap);
+        const isSettled = p.lent > 0 && cycle.balance === 0;
+        return {
+          ...p,
+          balance: cycle.balance,
+          interestEarned: cycle.interestEarned,
+          advanceCredit: cycle.advanceCredit,
+          isSettled
+        };
       })
       .sort((a, b) => b.balance - a.balance || b.lent - a.lent || b.collected - a.collected);
 
@@ -196,7 +267,7 @@ export default function DebtLoanTracker({
       lookup[p.name] = p;
     });
 
-    return { peopleSummary: summary, miscCollects: misc, peopleMap: lookup };
+    return { peopleSummary: summary, miscCollects: misc, peopleMap: lookup, loanStatusMap: allLoanStatuses };
   }, [debtTransactions]);
 
   // Thống kê tổng hợp chuẩn kế toán (không cấn trừ chéo tiền thu lẻ sang khoản nợ của người khác)
@@ -401,9 +472,14 @@ export default function DebtLoanTracker({
                       ) : (
                         <span className="debt-status-badge is-collect-only">Thu hồi</span>
                       )}
-                      {p.overpaid > 0 && (
+                      {p.interestEarned > 0 && (
                         <span className="debt-overpaid-tag tabular-nums">
-                          Dư +{formatVND(p.overpaid)}
+                          Lãi +{formatVND(p.interestEarned)}
+                        </span>
+                      )}
+                      {p.interestEarned === 0 && p.advanceCredit > 0 && (
+                        <span className="debt-overpaid-tag tabular-nums">
+                          Dư +{formatVND(p.advanceCredit)}
                         </span>
                       )}
                     </div>
@@ -553,7 +629,11 @@ export default function DebtLoanTracker({
                   const isLoan = t.category_id === 'cat_loan';
                   const info = extractBorrowerInfo(t.description, isLoan);
                   const personInfo = peopleMap[info.name];
-                  const isSettled = personInfo && personInfo.isSettled;
+                  const txLoanStatus = isLoan ? loanStatusMap[t.id] : null;
+                  const isSettled = txLoanStatus
+                    ? txLoanStatus.remaining <= 0
+                    : Boolean(personInfo && personInfo.isSettled);
+                  const txRemaining = txLoanStatus ? txLoanStatus.remaining : (personInfo?.balance || 0);
 
                   return (
                     <div key={t.id} className="cat-breakdown-row debt-tx-row">
@@ -615,8 +695,8 @@ export default function DebtLoanTracker({
                                 <Clock size={12} />
                                 <span>
                                   Chờ hoàn trả
-                                  {personInfo && personInfo.balance < personInfo.lent
-                                    ? ` (còn ${formatVND(personInfo.balance)})`
+                                  {txRemaining > 0 && txRemaining < Number(t.amount || 0)
+                                    ? ` (còn ${formatVND(txRemaining)})`
                                     : ''}
                                 </span>
                               </span>

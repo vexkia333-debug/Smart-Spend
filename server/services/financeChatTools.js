@@ -422,14 +422,42 @@ export function runGetDebtAndLoanSummary(snapshot, args = {}) {
     return Math.max(0, Math.round((d2 - d1) / 86400000));
   };
 
-  for (const t of list) {
+  const chronological = [...list].sort((a, b) => {
+    const da = parseTxDateToISO(a) || '';
+    const db = parseTxDateToISO(b) || '';
+    if (da !== db) return da.localeCompare(db);
+    return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+  });
+
+  let currentDebt = 0;
+  let advanceCredit = 0;
+  let interestOrBonus = 0;
+
+  for (const t of chronological) {
     const amt = Number(t.amount || 0);
     const iso = parseTxDateToISO(t);
     if (t.category_id === 'cat_loan') {
       totalLoanOut += amt;
       if (iso) loanDates.push(iso);
+      let rem = amt;
+      if (advanceCredit > 0) {
+        const used = Math.min(advanceCredit, rem);
+        advanceCredit -= used;
+        rem -= used;
+      }
+      currentDebt += rem;
     } else if (t.category_id === 'cat_debt_collect') {
       totalDebtCollected += amt;
+      if (currentDebt > 0) {
+        if (amt >= currentDebt) {
+          interestOrBonus += amt - currentDebt;
+          currentDebt = 0;
+        } else {
+          currentDebt -= amt;
+        }
+      } else {
+        advanceCredit += amt;
+      }
     } else if (t.category_id === 'cat_debt_repay') {
       totalDebtRepaid += amt;
     }
@@ -448,7 +476,8 @@ export function runGetDebtAndLoanSummary(snapshot, args = {}) {
     totalLoanOut,
     totalDebtCollected,
     totalDebtRepaid,
-    netPendingReceivable: totalLoanOut - totalDebtCollected,
+    netPendingReceivable: keyword ? currentDebt : Math.max(0, totalLoanOut - totalDebtCollected),
+    interestOrBonus: keyword ? interestOrBonus : 0,
     oldestLoanDate,
     daysSinceOldestLoan: daysBetween(oldestLoanDate, todayIso),
     latestLoanDate,
