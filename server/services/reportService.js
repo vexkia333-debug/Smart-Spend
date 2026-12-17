@@ -536,22 +536,22 @@ export function startReportCronJob() {
       const rows = await db.prepare("SELECT key, value FROM settings WHERE key LIKE '%report%'").all();
       const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
 
-      // 1. Cron Hàng ngày
+      // 1. Cron Hàng ngày (dùng >= để tự gửi bù nếu server vừa ngủ đông/restart đúng phút 22:00)
       const dailyTargetTime = map.daily_report_time || '22:00';
       const isDailyEnabled = map.daily_report_enabled !== 'false';
-      if (isDailyEnabled && currentTime === dailyTargetTime && !inFlightReportKeys.has(todayDate)) {
+      if (isDailyEnabled && currentTime >= dailyTargetTime && !inFlightReportKeys.has(todayDate)) {
         const existing = await db.prepare('SELECT sent_notification FROM daily_reports WHERE report_date = ?').get(todayDate);
         if (!existing || Number(existing.sent_notification) !== 1) {
-          console.log(`[Auto Cron] 🔔 Đã tới ${currentTime}. Tự động tạo và gửi Báo cáo Cuối ngày (${todayDate})...`);
+          console.log(`[Auto Cron] 🔔 Đã tới ${currentTime} (>= ${dailyTargetTime}). Tự động tạo và gửi Báo cáo Cuối ngày (${todayDate})...`);
           await generateAndSavePeriodicReport({ period: 'DAY', date: todayDate, force: true, triggerSource: 'CRON_AUTO_DAILY' });
         }
       }
 
-      // 2. Cron Tổng kết Tuần (Mặc định Chủ Nhật lúc 21:00)
+      // 2. Cron Tổng kết Tuần (Mặc định Chủ Nhật lúc 21:00, tự gửi bù nếu lỡ phút)
       const weeklyTargetDay = map.weekly_report_day || '0';
       const weeklyTargetTime = map.weekly_report_time || '21:00';
       const isWeeklyEnabled = map.weekly_report_enabled !== 'false';
-      if (isWeeklyEnabled && dayOfWeek === weeklyTargetDay && currentTime === weeklyTargetTime) {
+      if (isWeeklyEnabled && dayOfWeek === weeklyTargetDay && currentTime >= weeklyTargetTime) {
         const weekDayOffset = (nowVn.getDay() + 6) % 7;
         const monD = new Date(nowVn);
         monD.setDate(nowVn.getDate() - weekDayOffset);
@@ -566,10 +566,10 @@ export function startReportCronJob() {
         }
       }
 
-      // 3. Cron Tổng hợp Tháng (Mặc định Ngày cuối cùng của tháng lúc 21:30)
+      // 3. Cron Tổng hợp Tháng (Mặc định Ngày cuối cùng của tháng lúc 21:30, tự gửi bù nếu lỡ phút)
       const monthlyTargetTime = map.monthly_report_time || '21:30';
       const isMonthlyEnabled = map.monthly_report_enabled !== 'false';
-      if (isMonthlyEnabled && isLastDay && currentTime === monthlyTargetTime) {
+      if (isMonthlyEnabled && isLastDay && currentTime >= monthlyTargetTime) {
         const monthKey = `MONTH_${curY}-${curM}`;
         if (!inFlightReportKeys.has(monthKey)) {
           const checkMonth = await db.prepare('SELECT sent_notification FROM daily_reports WHERE report_date = ?').get(monthKey);
