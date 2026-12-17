@@ -57,11 +57,11 @@ function extractBorrowerInfo(desc, isLoan = false) {
     if (name) return { name, isMisc: false };
   }
 
-  // 2. 'Trả hộ [tiền ăn cho] X'
-  m = d.match(/Trả\s+hộ\s+(?:tiền\s+(?:ăn|uống)\s+cho\s+)?([A-Za-zÀ-ỹ\s,]+)/i);
+  // 2. 'Trả hộ [tiền ăn cho] X' HOẶC 'Trả/Mua/Đóng [gì đó] hộ [cho] X' (VD: 'Trả tiền hoa hộ tân')
+  m = d.match(/(?:Trả|Mua|Đóng|Chi)\s+(?:[A-Za-zÀ-ỹ\s]{0,24}?\s+)?hộ\s+(?:tiền\s+(?:ăn|uống)\s+)?(?:cho\s+)?([A-Za-zÀ-ỹ\s,]+)/i);
   if (m && m[1]) {
     const name = cleanExtractedName(m[1]);
-    if (name) return { name, isMisc: false };
+    if (name && !/^(?:của|từ)$/i.test(name)) return { name, isMisc: false };
   }
 
   // 3. 'X trả nợ' / 'X trả tiền' / 'X ck' / 'X chuyển tiền'
@@ -85,6 +85,19 @@ function extractBorrowerInfo(desc, isLoan = false) {
   if (m && m[1]) {
     const name = cleanExtractedName(m[1]);
     if (name) return { name, isMisc: false };
+  }
+
+  // 5.5. Khoản đặt cọc / hoàn cọc (VD: '500 cọc lễ phục tốt nghiệp' <-> 'Nhận tiền cọc lễ phục')
+  m = d.match(/(?:đặt\s*)?cọc\s+([A-Za-zÀ-ỹ\s]+)/i);
+  if (m && m[1]) {
+    const core = m[1]
+      .trim()
+      .split(/\s+(?:tốt\s*nghiệp|tháng|ngày|hôm|cho|của|ở|tại)\b/i)[0]
+      .trim();
+    const coreWords = core.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+    if (coreWords) {
+      return { name: normalizePersonName(`Cọc ${coreWords}`), isMisc: false };
+    }
   }
 
   // 6. Nếu là khoản CHO VAY / TRẢ HỘ (cat_loan) -> luôn giữ ở nhóm chính để không bao giờ sót khoản phải thu!
