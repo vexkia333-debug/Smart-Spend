@@ -25,10 +25,7 @@ router.post('/parse-transaction', async (req, res) => {
       db.prepare('SELECT * FROM auto_rules').all()
     ]);
 
-    const apiKey = keyRow?.value || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(400).json({ error: 'Chưa cấu hình API Key. Vui lòng bấm vào nút thiết lập API Key của Google AI Studio (miễn phí).' });
-    }
+    const apiKey = (keyRow?.value || process.env.GEMINI_API_KEY || '').trim() || null;
 
     const parsed = await parseTransactionWithGemini(text, categories, apiKey, {
       forceCash,

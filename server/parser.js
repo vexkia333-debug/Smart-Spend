@@ -76,7 +76,7 @@ export function parseBankNotification(text, title = '', appName = '') {
   const isMarketing = /\bBH\b|bảo hiểm|bao hiem|phao cứu trợ|cuu tro|thân vỏ|than vo|thuỷ kích|thuy kich|phí từ|phi tu|chỉ từ|chi tu|giá từ|gia tu|mua ngay|bảo vệ xe|bao ve xe|gói cước|goi cuoc|data 4g|data 5g|vay online|duyệt vay|duyet vay|khoản vay|khoan vay|hạn mức|han muc|mở ví trả sau|mo vi tra sau|ví trả sau|vi tra sau|nhận ngay voucher|nhan ngay voucher|tiêu trước trả sau|tieu truoc tra sau|quà tặng|qua tang|khuyến mãi|khuyen mai|ưu đãi|uu dai|voucher|hoàn tiền tới|hoan tien toi|trúng thưởng|trung thuong|quay số|quay so|tri ân|tri an|mở thẻ|mo the|tiết kiệm chỉ từ|tiet kiem|lãi suất|lai suat|đăng ký ngay|dang ky ngay|click để|click de|xem ngay|sắp hết hạn|sap het han|deal\s*hời|deal\s*hoi|săn\s*deal|san\s*deal|flash\s*sale|siêu\s*sale|sieu\s*sale|giảm\s*tới|giam\s*toi|giảm\s*đến|giam\s*den|giảm\s*ngay|giam\s*ngay|tặng\s*bạn|tang\s*ban|tặng\s*ngay|tang\s*ngay|lấy\s*mã|lay\s*ma|dùng\s*ngay|dung\s*ngay|mã\s*giảm|ma\s*giam|mã\s*ưu\s*đãi|ma\s*uu\s*dai|mua\s*\d+\s*\+\s*\d+|duy\s*nhất\s*từ|duy\s*nhat\s*tu|freeship|miễn\s*phí\s*vận\s*chuyển|khám\s*phá\s*ngay|trải\s*nghiệm\s*ngay|tham\s*gia\s*ngay|bật\s*ngay|mời\s*bạn|giới\s*thiệu\s*bạn/i.test(cleanText);
   const hasSignedAmount = /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*(?:VND|VNĐ|d|đ|\$)?\s*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText) ||
     /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*(?:VND|VNĐ|d|đ|\$)\s*[0-9]{1,12}\b/i.test(cleanText) ||
-    /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*[0-9]{1,12}\s*(?:VND|VNĐ|đ)\b/i.test(cleanText) ||
+    /(?:^|[^0-9])(?:GD[:\s]*)?[+-]\s*[0-9]{1,12}\s*(?:VND|VNĐ|đ)(?![\p{L}\p{M}\p{N}_])/iu.test(cleanText) ||
     /(?:số tiền giao dịch|so tien gd)[:\s]*[+-]?\s*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText);
   const hasBalanceSignature = /(?:số dư|so du|sd)(?:\s+(?:cuối|cuoi|kha dung|khả dụng|hien tai|hiện tại))?[:\s]*(?:VND|VNĐ|d|đ|\$)?[:\s]*[0-9]{1,3}(?:[.,][0-9]{3})+/i.test(cleanText);
   const hasTxSignature = hasSignedAmount || hasBalanceSignature || /(?:tài khoản|tai khoan|\btk\b|số tiền giao dịch|so tien gd|biến động số dư|bien dong so du)/i.test(cleanText);
@@ -211,7 +211,7 @@ export function extractTransferInfo(content, rawDesc = '') {
   }
 
   // 3. Trích xuất lời nhắn giao dịch (Remark)
-  const ndMatch = full.match(/\b(?:ND|Noi dung|Nội dung)\b(?:\s+(?:giao dich|giao dịch))?[:\s]+(.*?)(?:\s*(?:\bSD\b|\bSo du\b|\bSố dư\b|$))/i);
+  const ndMatch = full.match(/(?<![\p{L}\p{M}\p{N}_])(?:ND|Noi dung|Nội dung)(?![\p{L}\p{M}\p{N}_])(?:\s+(?:giao dich|giao dịch))?[:\s]+(.*?)(?:\s*(?:(?<![\p{L}\p{M}\p{N}_])(?:SD|So du|Số dư)(?![\p{L}\p{M}\p{N}_])|$))/iu);
   const rawND = ndMatch ? ndMatch[1].trim() : (rawDesc || full);
   const dotParts = rawND.split('.').map(p => p.trim()).filter(Boolean);
   for (const part of dotParts) {
@@ -237,7 +237,13 @@ export function extractTransferInfo(content, rawDesc = '') {
 }
 
 const INCOME_CATEGORY_IDS = new Set([
-  'cat_salary', 'cat_freelance', 'cat_investment', 'cat_other_income', 'cat_debt_collect', 'cat_transfer_in'
+  'cat_salary',
+  'cat_freelance',
+  'cat_investment',
+  'cat_other_income',
+  'cat_debt_collect',
+  'cat_savings_withdraw',
+  'cat_transfer_in'
 ]);
 
 /**

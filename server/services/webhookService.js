@@ -436,7 +436,7 @@ async function processIncomingWebhookInternal(body = {}) {
   } else if (
     !isInternalTransfer &&
     parsed.type === 'INCOME' &&
-    (suggested?.categoryId === 'cat_salary' || /\b(lương|luong|salary)\b/i.test(rawContent || ''))
+    (suggested?.categoryId === 'cat_salary' || /(?<![\p{L}\p{M}\p{N}_])(lương|luong|salary)(?![\p{L}\p{M}\p{N}_])/iu.test(rawContent || ''))
   ) {
     sendSalarySavingsPromptNotification({
       amount: parsed.amount,

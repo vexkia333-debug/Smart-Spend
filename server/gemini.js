@@ -5,9 +5,18 @@
 
 const GEMINI_MODELS = [
   'gemini-3-flash-preview',
-  'gemini-3.5-flash',
   'gemini-2.5-flash'
 ];
+
+const BUILTIN_INCOME_CATS = new Set([
+  'cat_salary',
+  'cat_freelance',
+  'cat_investment',
+  'cat_other_income',
+  'cat_debt_collect',
+  'cat_savings_withdraw',
+  'cat_transfer_in'
+]);
 
 export async function parseTransactionWithGemini(userText, categories = [], apiKey, options = {}) {
   if (!userText || !userText.trim()) {
@@ -41,27 +50,38 @@ Quy tắc:
 2. Nếu có >=2 khoản chi/thu nối bằng "+", ",", "và" hoặc vừa chi cá nhân vừa trả hộ: đặt isSplit=true, amount=tổng, splits=[{amount, categoryId, description, type}].
 3. Nếu thuộc lĩnh vực hoàn toàn mới chưa có trong danh mục: isNewCategory=true, categoryId=null, newCategory={name, icon, color}.
 4. description lịch sự, viết hoa chữ đầu, bỏ số tiền.
-5. Nếu câu thể hiện người khác trả tiền, thanh toán nợ, nhận lại tiền (VD: "Lộc trả nợ", "Đăng chuyển tiền trả", "nhận trả nợ"): bắt buộc type="INCOME" và categoryId="cat_debt_collect". Nếu là cho vay/cho mượn/trả hộ bạn bè: bắt buộc type="EXPENSE" và categoryId="cat_loan". Nếu là trả nợ người khác (type="EXPENSE", VD: "Trả nợ Huyền"): bắt buộc categoryId="cat_debt_repay".
+5. Phân biệt chính xác THU (INCOME) và CHI (EXPENSE):
+   - Nhặt được, lượm được, được cho/tặng/biếu, lì xì nhận được, bán đồ/thanh lý, trúng thưởng, học bổng, trợ cấp -> type="INCOME", categoryId="cat_other_income".
+   - Rút tiền từ quỹ tiết kiệm -> type="INCOME", categoryId="cat_savings_withdraw".
+   - Người khác trả nợ, thanh toán nợ, hoàn tiền/cashback -> type="INCOME", categoryId="cat_debt_collect".
+   - Cho vay/mượn, trả/mua/đóng hộ bạn bè, đặt cọc -> type="EXPENSE", categoryId="cat_loan".
+   - Trả nợ người khác -> type="EXPENSE", categoryId="cat_debt_repay".
 Trả về 1 JSON object:
 {"amount":number,"type":"EXPENSE"|"INCOME","categoryId":string|null,"customDate":"YYYY-MM-DD"|null,"customTime":"HH:mm"|null,"isSplit":boolean,"splits":[{"amount":number,"categoryId":string,"description":string,"type":"EXPENSE"|"INCOME"}]|null,"isNewCategory":boolean,"newCategory":{"name":string,"icon":string,"color":string}|null,"description":string,"wallet":"CASH"|"BANK"|"TRANSFER_TO_CASH"|"INTERNAL_TRANSFER","sourceBank":string|null,"targetBank":string|null,"reasoning":string}`;
 
-  // BƯỚC 2: Gọi song song (Parallel Race) các model Gemini với timeout ngắn (3.2s)
-  // Model nào phản hồi 200 OK đầu tiên sẽ được lấy ngay, tránh chờ tuần tự hàng chục giây khi 1 model bị 503
+  let sawAuthError = false;
   const callModel = async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const generationConfig = {
+      responseMimeType: 'application/json',
+      temperature: 0.1
+    };
+    if (model.startsWith('gemini-3') || model.startsWith('gemini-2.5')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(3200),
+      signal: AbortSignal.timeout(5500),
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1
-        }
+        generationConfig
       })
     });
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        sawAuthError = true;
+      }
       throw new Error(`HTTP ${response.status}`);
     }
     const data = await response.json();
@@ -73,8 +93,16 @@ Trả về 1 JSON object:
   try {
     const fastestData = await Promise.any(GEMINI_MODELS.map(m => callModel(m)));
     return formatParsedResult(fastestData, userText, categories, options);
-  } catch {
-    // Nếu tất cả model Google đang bận (503/timeout), trả về kết quả từ bộ phân tích thông minh nội bộ ngay
+  } catch (err) {
+    if (sawAuthError) {
+      console.warn('[Gemini Auth Warning] Gemini API Key trả về 401/403 (không hợp lệ hoặc Service Account bị vô hiệu hóa). Đang dùng SmartSpend NLU nội bộ.');
+      return {
+        ...localResult,
+        apiKeyInvalid: true,
+        reasoning: `${localResult.reasoning} (⚠️ API Key Gemini đã hết hạn/401 — hãy cập nhật key mới trong Cài đặt)`
+      };
+    }
+    console.warn('[Gemini Fallback] Dùng SmartSpend NLU nội bộ:', err?.message || 'timeout');
     return localResult;
   }
 }
@@ -164,6 +192,13 @@ function formatParsedResult(data, userText, categories = [], options = {}) {
       parsed.amount = localFallback.amount;
     }
 
+    let type = options.expectedType || (parsed.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
+    let categoryId = parsed.categoryId || parsed.category_id || null;
+
+    if (!categoryId && !parsed.isNewCategory) {
+      categoryId = inferCategoryFromText(parsed.description || userText, type, categories, options.rules || []);
+    }
+
     const isCashExchange =
       categoryId === 'cat_transfer_cash' ||
       /(?:rút|đổi|chuyển)\s*(?:sang\s*)?tiền\s*mặt|nạp\s*ví\s*tiền\s*mặt/i.test(userText);
@@ -174,18 +209,15 @@ function formatParsedResult(data, userText, categories = [], options = {}) {
       parsed.wallet === 'CASH'
     );
 
-    let type = options.expectedType || (parsed.type === 'INCOME' ? 'INCOME' : 'EXPENSE');
-    let categoryId = parsed.categoryId || parsed.category_id || null;
-
-    if (!categoryId && !parsed.isNewCategory) {
-      categoryId = inferCategoryFromText(parsed.description || userText, type);
-    }
-
     // Bảo vệ loại danh mục đúng chuẩn Thu/Chi
     if (type === 'INCOME') {
-      if (categoryId === 'cat_loan' || categoryId === 'cat_other_expense') {
-        categoryId = 'cat_debt_collect';
+      const catObj = Array.isArray(categories) ? categories.find(c => c.id === categoryId) : null;
+      const isExpenseCat = catObj ? catObj.type === 'EXPENSE' : (categoryId && !BUILTIN_INCOME_CATS.has(categoryId));
+      if (isExpenseCat) {
+        categoryId = inferCategoryFromText(parsed.description || userText, 'INCOME', categories, options.rules || []);
       }
+    } else if (type === 'EXPENSE' && categoryId && BUILTIN_INCOME_CATS.has(categoryId)) {
+      categoryId = inferCategoryFromText(parsed.description || userText, 'EXPENSE', categories, options.rules || []);
     }
 
     // Chuẩn hóa mảng splits nếu có
@@ -239,7 +271,8 @@ function formatParsedResult(data, userText, categories = [], options = {}) {
       bankName: parsed.bankName || null,
       reasoning: parsed.reasoning || (isSplitValid ? `Tự động tách ${validSplits.length} khoản bởi Gemini AI` : 'Tự động phân loại bởi Gemini AI')
     };
-  } catch {
+  } catch (err) {
+    console.warn('[Gemini Parse Format Error]:', err?.message);
     return fallbackLocalParse(userText, categories, options);
   }
 }
@@ -249,16 +282,20 @@ function formatParsedResult(data, userText, categories = [], options = {}) {
  */
 function parseVietnameseAmount(clauseText) {
   if (!clauseText) return null;
-  const trMatch = clauseText.match(/(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|củ)/i) || clauseText.match(/(\d+)tr(\d+)/i);
-  const kMatch = clauseText.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|ngàn|lít)/i);
-  const rawNumMatch = clauseText.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\s*(?:đ|vnd|đồng)?/i);
+  // Ưu tiên bắt dạng viết tắt có phần lẻ phía sau trước: "1tr5", "1 triệu 5", "2 củ 3" -> 1.500.000, 2.300.000
+  const trCompoundMatch = clauseText.match(/(\d+)\s*(?:tr|triệu|củ)\s*(\d{1,3})(?![\p{L}\p{M}\p{N}_])/iu);
+  if (trCompoundMatch) {
+    const whole = parseFloat(trCompoundMatch[1]);
+    const fracStr = trCompoundMatch[2];
+    const scale = Math.pow(10, 6 - fracStr.length);
+    return Math.round(whole * 1000000 + parseFloat(fracStr) * scale);
+  }
+
+  const trMatch = clauseText.match(/(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|củ)(?![\p{L}\p{M}\p{N}_])/iu);
+  const kMatch = clauseText.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|ngàn|lít)(?![\p{L}\p{M}\p{N}_])/iu);
+  const rawNumMatch = clauseText.match(/(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\s*(?:đ|vnd|vnđ|đồng)?/i);
 
   if (trMatch) {
-    if (trMatch[2] !== undefined && /tr/i.test(clauseText)) {
-      const whole = parseFloat(trMatch[1]);
-      const frac = parseFloat(trMatch[2]);
-      return Math.round(whole * 1000000 + frac * (frac < 10 ? 100000 : 10000));
-    }
     return Math.round(parseFloat(trMatch[1].replace(',', '.')) * 1000000);
   }
   if (kMatch) {
@@ -275,16 +312,69 @@ function matchVnWords(text, pattern) {
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{M}\\p{N}_])`, 'iu').test(text);
 }
 
+function escapeRegexLiteral(str = '') {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Nhận diện chuẩn xác loại giao dịch INCOME (Thu) hay EXPENSE (Chi) từ câu tiếng Việt tự nhiên
+ */
+export function detectTransactionType(text, expectedType = null) {
+  if (expectedType === 'INCOME' || expectedType === 'EXPENSE') {
+    return expectedType;
+  }
+  const lower = (text || '').normalize('NFC').toLowerCase().trim();
+  if (!lower) return 'EXPENSE';
+
+  // 1. Dấu hiệu CHI TIÊU rõ ràng phải ưu tiên giữ EXPENSE (tránh bắt nhầm các câu như "trả nợ", "trả lãi", "đi mừng cưới", "lì xì cho cháu", "mua quà tặng")
+  const strongExpensePattern =
+    '^(?:trả|đóng|nộp|mua|chi|tiêu|đổ|nạp|gửi\\s*tiết\\s*kiệm|trích\\s*tiết\\s*kiệm|cất\\s*tiết\\s*kiệm|cho\\s*vay|cho\\s*mượn|đi\\s*mừng|mừng\\s*cưới|lì\\s*xì\\s*cho|biếu|tặng\\s*quà|đặt\\s*cọc)|' +
+    '(?:trả|mua|đóng|chi)\\s+[\\p{L}\\s]{1,22}?\\s+hộ|trả\\s*lãi|đóng\\s*lãi';
+  if (matchVnWords(lower, strongExpensePattern)) {
+    return 'EXPENSE';
+  }
+
+  // 2. Dấu hiệu THU NHẬP đầy đủ trong đời sống thực tế
+  const incomePattern =
+    'nhặt\\s*được|lượm\\s*được|trúng\\s*thưởng|trúng\\s*số|trúng\\s*vé\\s*số|' +
+    'được\\s*(?:cho|tặng|biếu|thưởng|lì\\s*xì|mừng\\s*tuổi|hoàn\\s*tiền)|' +
+    '(?:bố|mẹ|ba|má|anh|chị|ông|bà|cô|dì|chú|bác)\\s+(?:cho|gửi\\s*cho|chuyển\\s*cho)|' +
+    'nhận\\s*(?:lương|thưởng|tiền|lì\\s*xì|học\\s*bổng|trợ\\s*cấp|phụ\\s*cấp|cọc|lại)|' +
+    'lương\\s*(?:về|tháng)?|ứng\\s*lương|thưởng|hoa\\s*hồng|học\\s*bổng|trợ\\s*cấp|phụ\\s*cấp|' +
+    'thu\\s*tiền|tiền\\s*về|thu\\s*nhập|kiếm\\s*được|' +
+    'bán\\s+(?:đồ|lại|xe|máy|sách|quần\\s*áo|điện\\s*thoại)|thanh\\s*lý|pass\\s*lại|tiền\\s*bán|' +
+    'hoàn\\s*tiền|hoàn\\s*cọc|cashback|refund|thu\\s*nợ|thu\\s*hồi\\s*nợ|đòi\\s*(?:được\\s*)?nợ|' +
+    'rút\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|lấy\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|phá\\s*hũ\\s*tiết\\s*kiệm|' +
+    'lãi\\s*(?:tiết\\s*kiệm|tiền\\s*gửi|ngân\\s*hàng)|cổ\\s*tức|' +
+    '^[\\p{L}\\s]{1,22}?\\s+(?:trả\\s*nợ|trả\\s*tiền|chuyển\\s*trả|hoàn\\s*trả)';
+
+  if (/^\+\s*\d/.test(lower) || matchVnWords(lower, incomePattern)) {
+    return 'INCOME';
+  }
+
+  return 'EXPENSE';
+}
+
 /**
  * Hàm suy luận danh mục chuẩn xác từ văn bản tiếng Việt + kiểm tra độ tin cậy (confidence)
  */
 function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], rules = []) {
   const lower = (text || '').normalize('NFC').toLowerCase();
+  const catTypeMap = new Map();
+  if (Array.isArray(categories)) {
+    for (const c of categories) {
+      if (c?.id && c?.type) catTypeMap.set(c.id, c.type);
+    }
+  }
+  const getCatType = (catId) => catTypeMap.get(catId) || (BUILTIN_INCOME_CATS.has(catId) ? 'INCOME' : 'EXPENSE');
 
-  // 1. Ưu tiên kiểm tra quy tắc tự động (auto_rules) của người dùng trước
+  // 1. Ưu tiên kiểm tra quy tắc tự động (auto_rules) KHỚP ĐÚNG LOẠI GIAO DỊCH (INCOME/EXPENSE) và đúng ranh giới từ Unicode
   if (Array.isArray(rules) && rules.length > 0) {
     for (const rule of rules) {
-      if (rule.keyword && lower.includes(String(rule.keyword).toLowerCase())) {
+      const kw = String(rule.keyword || '').normalize('NFC').trim().toLowerCase();
+      if (!kw || !rule.category_id) continue;
+      if (getCatType(rule.category_id) !== type) continue;
+      if (matchVnWords(lower, escapeRegexLiteral(kw))) {
         return { categoryId: rule.category_id, matched: true };
       }
     }
@@ -294,37 +384,40 @@ function inferCategoryWithConfidence(text, type = 'EXPENSE', categories = [], ru
   if (Array.isArray(categories) && categories.length > 0) {
     for (const cat of categories) {
       if (cat.type === type && cat.name && cat.name.length >= 3) {
-        const catLower = cat.name.normalize('NFC').toLowerCase();
-        if (lower.includes(catLower)) {
+        const catLower = cat.name.normalize('NFC').trim().toLowerCase();
+        if (matchVnWords(lower, escapeRegexLiteral(catLower))) {
           return { categoryId: cat.id, matched: true };
         }
       }
     }
   }
 
-  // 3. Bộ từ điển ngữ nghĩa Tiếng Việt mở rộng (so khớp theo ranh giới từ Unicode để tránh bắt nhầm nguyên âm/chữ ghép)
+  // 3. Bộ từ điển ngữ nghĩa Tiếng Việt mở rộng (so khớp theo ranh giới từ Unicode)
   if (type === 'INCOME') {
-    // Ưu tiên cao nhất: Rút tiền từ Quỹ tiết kiệm (trước cả lãi đầu tư & thu hồi nợ)
+    // Ưu tiên cao nhất: Rút tiền từ Quỹ tiết kiệm
     if (matchVnWords(lower, 'rút\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|lấy\\s*(?:tiền\\s*)?(?:từ\\s*)?(?:quỹ\\s*)?tiết\\s*kiệm|phá\\s*hũ\\s*tiết\\s*kiệm|rút\\s*quỹ\\s*tiết\\s*kiệm|từ\\s*quỹ\\s*tiết\\s*kiệm')) {
       return { categoryId: 'cat_savings_withdraw', matched: true };
     }
-    if (matchVnWords(lower, 'trả\\s*nợ|thu\\s*nợ|trả\\s*tiền|hoàn\\s*tiền|hoàn\\s*nợ|tiền\\s*ăn|bạn\\s*trả|chuyển\\s*trả')) {
+    if (matchVnWords(lower, 'trả\\s*nợ|thu\\s*nợ|thu\\s*hồi\\s*nợ|đòi\\s*(?:được\\s*)?nợ|trả\\s*tiền|hoàn\\s*tiền|hoàn\\s*nợ|hoàn\\s*cọc|nhận\\s*(?:tiền\\s*)?cọc|nhận\\s*tiền\\s*hộ|tiền\\s*ăn|bạn\\s*trả|chuyển\\s*trả|hoàn\\s*trả')) {
       return { categoryId: 'cat_debt_collect', matched: true };
     }
     if (matchVnWords(lower, 'lương|tháng\\s*lương|ứng\\s*lương|tạm\\s*ứng\\s*lương')) {
       return { categoryId: 'cat_salary', matched: true };
     }
-    if (matchVnWords(lower, 'thưởng|freelance|ngoài\\s*giờ|làm\\s*thêm|hoa\\s*hồng|dự\\s*án')) {
+    if (matchVnWords(lower, 'nhặt\\s*được|lượm\\s*được|lì\\s*xì|mừng\\s*tuổi|được\\s*(?:cho|tặng|biếu)|(?:bố|mẹ|ba|má|anh|chị|ông|bà|cô|dì|chú|bác)\\s+(?:cho|gửi\\s*cho|chuyển\\s*cho)|bán|thanh\\s*lý|pass\\s*lại|trúng\\s*thưởng|trúng\\s*số|trúng\\s*vé\\s*số|cashback|refund|trợ\\s*cấp')) {
+      return { categoryId: 'cat_other_income', matched: true };
+    }
+    if (matchVnWords(lower, 'thưởng|freelance|ngoài\\s*giờ|làm\\s*thêm|hoa\\s*hồng|dự\\s*án|học\\s*bổng|phụ\\s*cấp')) {
       return { categoryId: 'cat_freelance', matched: true };
     }
-    if (matchVnWords(lower, 'lãi\\s*tiết\\s*kiệm|lãi|đầu\\s*tư|cổ\\s*phiếu|chứng\\s*khoán|cổ\\s*tức')) {
+    if (matchVnWords(lower, 'lãi\\s*tiết\\s*kiệm|lãi\\s*tiền\\s*gửi|lãi|đầu\\s*tư|cổ\\s*phiếu|chứng\\s*khoán|cổ\\s*tức')) {
       return { categoryId: 'cat_investment', matched: true };
     }
-    return { categoryId: 'cat_debt_collect', matched: false };
+    return { categoryId: 'cat_other_income', matched: false };
   }
 
-  // Đặt nhóm Công nợ & Đổi/Rút tiền mặt lên trước chi tiêu thông thường để không bị bắt nhầm sang đồ ăn/khác
-  if (matchVnWords(lower, 'cho\\s*vay|cho\\s*mượn|trả\\s*hộ|chi\\s*hộ|ứng\\s*trước|mượn\\s*tiền|vay\\s*tiền|cho\\s+[\\p{L}\\s]{1,25}?\\s+(?:vay|mượn)|(?:trả|mua|đóng)\\s+[\\p{L}\\s]{1,22}?\\s+hộ')) {
+  // Đặt nhóm Công nợ, Đặt cọc & Đổi/Rút tiền mặt lên trước chi tiêu thông thường
+  if (matchVnWords(lower, 'cho\\s*vay|cho\\s*mượn|trả\\s*hộ|chi\\s*hộ|ứng\\s*trước|mượn\\s*tiền|vay\\s*tiền|đặt\\s*cọc|cọc\\s+[\\p{L}]|cho\\s+[\\p{L}\\s]{1,25}?\\s+(?:vay|mượn)|(?:trả|mua|đóng|chi)\\s+[\\p{L}\\s]{1,22}?\\s+hộ')) {
     return { categoryId: 'cat_loan', matched: true };
   }
   if (matchVnWords(lower, 'trả\\s*nợ|hoàn\\s*nợ|thanh\\s*toán\\s*nợ|trả\\s*tiền\\s*vay|trả\\s*tiền\\s*mượn')) {
@@ -391,9 +484,10 @@ function cleanDescriptionText(rawText) {
   let desc = String(rawText)
     .replace(/\(khoản\s*tiền:\s*\d+\s*đ\)/gi, '')
     .replace(/(?:vào\s*)?(?:ngày\s*)?\d{1,2}(?:\s*[/-]\s*|\s+tháng\s+)\d{1,2}(?:(?:\s*[/-]\s*|\s+năm\s+)\d{2,4})?/gi, '')
-    .replace(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|ngàn|tr|triệu|củ|lít|đ|vnd|đồng)\b/gi, '')
-    .replace(/\b(\d{1,3}(?:[.,]\d{3})+|\d{4,9})\b/g, '')
-    .replace(/\b(?:vừa\s*mới|vừa|hôm\s*nay|hôm\s*qua|hôm\s*kia|mới|hết|mất|tiền\s*mặt|bằng\s*tiền\s*mặt|chi\s*hết)\b/gi, '')
+    .replace(/(\d+)tr(\d+)(?![\p{L}\p{M}\p{N}_])/giu, '')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|ngàn|tr|triệu|củ|lít|đ|vnd|vnđ|đồng)(?![\p{L}\p{M}\p{N}_])/giu, '')
+    .replace(/(?<![\p{L}\p{M}\p{N}_])(\d{1,3}(?:[.,]\d{3})+|\d{4,9})(?![\p{L}\p{M}\p{N}_])/gu, '')
+    .replace(/(?<![\p{L}\p{M}\p{N}_])(?:vừa\s*mới|vừa|hôm\s*nay|hôm\s*qua|hôm\s*kia|bằng\s*tiền\s*mặt|tiền\s*mặt|chi\s*hết)(?![\p{L}\p{M}\p{N}_])/giu, '')
     .replace(/^[+,\-.;:\s]+|[+,\-.;:\s]+$/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -413,12 +507,12 @@ function fallbackLocalParse(userText, categories = [], options = {}) {
   const rules = options.rules || [];
 
   // 1. Kiểm tra nếu câu chứa nhiều khoản chi tiêu nối bằng dấu "+", ",", ";", "và", "với"
-  // Ví dụ: "đổ xăng 60k + mua bánh xà phòng tắm 20k" hoặc "ăn sáng 35k, cafe 25k"
+  // Lưu ý: dùng Unicode lookaround thay cho \b vì \b không nhận chữ tiếng Việt có dấu ("và", "với")
   const embeddedAmtMatch = text.match(/\(khoản\s*tiền:\s*(\d+)\s*đ\)/i);
   const embeddedAmount = embeddedAmtMatch ? parseInt(embeddedAmtMatch[1], 10) : null;
   const cleanForSplit = text.replace(/\(khoản\s*tiền:\s*\d+\s*đ\)/gi, '').trim();
   const multiClauses = cleanForSplit
-    .split(/\s*(?:\+|;|,|\bvà\b|\bvới\b)\s*/i)
+    .split(/\s*(?:\+|;|,|(?<![\p{L}\p{M}\p{N}_])(?:và|với)(?![\p{L}\p{M}\p{N}_]))\s*/iu)
     .map(c => c.trim())
     .filter(Boolean);
 
@@ -435,10 +529,7 @@ function fallbackLocalParse(userText, categories = [], options = {}) {
     for (const clause of multiClauses) {
       const clauseAmt = parseVietnameseAmount(clause);
       if (clauseAmt && clauseAmt > 0) {
-        const clauseLower = clause.toLowerCase();
-        const clauseIncome = options.expectedType === 'INCOME' ||
-          (options.expectedType !== 'EXPENSE' && /lương|thưởng|thu\s*tiền|nhận\s*tiền|trả\s*nợ|thu\s*nợ/i.test(clauseLower));
-        const clauseType = clauseIncome ? 'INCOME' : 'EXPENSE';
+        const clauseType = detectTransactionType(clause, options.expectedType || null);
         const { categoryId: clauseCat, matched } = inferCategoryWithConfidence(clause, clauseType, categories, rules);
         if (matched) splitMatchedCount++;
         const clauseDesc = cleanDescriptionText(clause);
@@ -478,10 +569,8 @@ function fallbackLocalParse(userText, categories = [], options = {}) {
     }
   }
 
-  // 3. Xác định Loại Thu nhập / Chi tiêu
-  const isIncome = options.expectedType === 'INCOME' || 
-    (options.expectedType !== 'EXPENSE' && /lương|thưởng|thu\s*tiền|nhận\s*tiền|được\s*cho|tiền\s*về|trả\s*nợ|thu\s*nợ|lãi/i.test(lower));
-  const type = isIncome ? 'INCOME' : 'EXPENSE';
+  // 3. Xác định Loại Thu nhập / Chi tiêu chuẩn xác
+  const type = detectTransactionType(cleanForSplit, options.expectedType || null);
 
   // 4. Xác định Danh mục phù hợp & Độ tin cậy (High Confidence Fast-Path)
   const singleInfer = inferCategoryWithConfidence(cleanForSplit, type, categories, rules);

@@ -38,7 +38,7 @@ router.post('/budget-goal', async (req, res) => {
   }
 });
 
-// Lưu Google Gemini API Key
+// Lưu Google Gemini API Key (kèm kiểm tra hiệu lực thực tế với Google AI Studio)
 router.post(['/gemini-key', '/api-key'], async (req, res) => {
   try {
     const { apiKey } = req.body;
@@ -46,12 +46,27 @@ router.post(['/gemini-key', '/api-key'], async (req, res) => {
       await db.prepare("DELETE FROM settings WHERE key = 'gemini_api_key'").run();
       return res.json({ success: true, hasGeminiKey: false, message: 'Đã xóa API Key' });
     }
+    const cleanKey = apiKey.trim();
+    try {
+      const checkRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (checkRes.status === 400 || checkRes.status === 401 || checkRes.status === 403) {
+        return res.status(400).json({
+          error: `API Key không hợp lệ hoặc đã bị vô hiệu hóa bởi Google (HTTP ${checkRes.status}). Hãy lấy key mới tại aistudio.google.com.`
+        });
+      }
+    } catch {
+      // Nếu lỗi mạng tạm thời, vẫn cho phép lưu key
+    }
+
     await db.prepare(`
       INSERT INTO settings (key, value, updated_at) 
       VALUES ('gemini_api_key', ?, datetime('now', 'localtime'))
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `).run(apiKey.trim());
-    res.json({ success: true, hasGeminiKey: true, message: 'Đã lưu Google AI Studio API Key thành công!' });
+    `).run(cleanKey);
+    res.json({ success: true, hasGeminiKey: true, message: 'Đã xác thực và lưu Google AI Studio API Key thành công!' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
