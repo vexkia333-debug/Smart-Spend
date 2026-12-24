@@ -5,6 +5,103 @@ import { getVietnamTimeParts } from '../utils/time.js';
 import { broadcastEvent } from './sse.js';
 import { sendSalarySavingsPromptNotification, sendSavingsWithdrawNotification } from '../notifications.js';
 
+const QUEUE_ITEM_DELIMITER = '<<<SS_ITEM>>>';
+const QUEUE_FIELD_DELIMITER = '<<<SS_F>>>';
+
+function normalizeCompareText(str = '') {
+  return String(str || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function extractEndingBalanceFromRaw(str = '') {
+  const m = String(str || '').match(/(?:SD|So du|Số dư)(?:\s+(?:cuối|cuoi|kha dung|khả dụng|hien tai|hiện tại))?[:\s]*(?:VND|VNĐ|d|đ|\$)?[:\s]*([0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,12})/i);
+  if (!m || !m[1]) return null;
+  const val = parseFloat(m[1].replace(/[.,]/g, ''));
+  return Number.isFinite(val) ? val : null;
+}
+
+export function extractTimestampFromContent(content = '') {
+  const s = String(content || '');
+  // Agribank / Viettel Money: "23/12/2026 - 09:20:00" or "23/12/2026 09:20:00"
+  let m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*[-–,]?\s*(\d{1,2}):(\d{2})(?::\d{2})?/);
+  if (m) {
+    const [, d, mo, y, h, mi] = m;
+    return `${h.padStart(2, '0')}:${mi.padStart(2, '0')} ${d.padStart(2, '0')}/${mo.padStart(2, '0')}/${y}`;
+  }
+  // Format "09:20 23/12/2026" or "09:20:10 23/12/2026"
+  m = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*[-–,]?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    const [, h, mi, d, mo, y] = m;
+    return `${h.padStart(2, '0')}:${mi.padStart(2, '0')} ${d.padStart(2, '0')}/${mo.padStart(2, '0')}/${y}`;
+  }
+  return null;
+}
+
+export function parseTransactionTimeToMs(str = '') {
+  const s = String(str || '').trim();
+  if (!s) return null;
+
+  // HH:mm(:ss)? DD/MM/YYYY
+  let m = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    const [, h, mi, sec = '00', d, mo, y] = m;
+    const iso = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}T${h.padStart(2, '0')}:${mi.padStart(2, '0')}:${sec.padStart(2, '0')}+07:00`;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  // DD/MM/YYYY (-)? HH:mm(:ss)?
+  m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*[-–,]?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (m) {
+    const [, d, mo, y, h, mi, sec = '00'] = m;
+    const iso = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}T${h.padStart(2, '0')}:${mi.padStart(2, '0')}:${sec.padStart(2, '0')}+07:00`;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  // YYYY-MM-DD HH:mm:ss (treat naive SQLite UTC/local strings safely)
+  m = s.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (m) {
+    const [, y, mo, d, h, mi, sec = '00'] = m;
+    const iso = `${y}-${mo}-${d}T${h}:${mi}:${sec}+07:00`;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeVietnamTxTime(rawTimestamp, content, vnTime) {
+  let candidate = '';
+  if (rawTimestamp && typeof rawTimestamp === 'string') {
+    candidate = rawTimestamp
+      .replace(/\{day_of_month\}|\[day_of_month\]|\[dayofmonth\]/gi, vnTime.day)
+      .replace(/\{day\}|\[day\]/gi, vnTime.day)
+      .replace(/\{month\}|\[month\]|\[month_digit\]/gi, vnTime.month)
+      .replace(/\{year\}|\[year\]/gi, vnTime.year)
+      .replace(/\{hour\}|\[hour\]/gi, vnTime.hour)
+      .replace(/\{minute\}|\[minute\]/gi, vnTime.minute)
+      .replace(/tháng\s+/gi, '')
+      .trim();
+
+    if (candidate.includes('{') || candidate.includes('[')) {
+      candidate = '';
+    }
+  }
+
+  // Chuẩn hóa nếu candidate có dạng DD/MM/YYYY - HH:mm hoặc H:m D/M/YYYY
+  if (candidate) {
+    const extractedFromCandidate = extractTimestampFromContent(candidate);
+    if (extractedFromCandidate) return extractedFromCandidate;
+  }
+
+  // Fallback: trích xuất trực tiếp từ nội dung tin nhắn ngân hàng (Agribank, Viettel Money...)
+  const extractedFromContent = extractTimestampFromContent(content);
+  if (extractedFromContent) return extractedFromContent;
+
+  return candidate || vnTime.fullStr;
+}
+
 // Chuỗi hàng đợi tuần tự hóa để chống race-condition khi MacroDroid bắn 2 webhook đồng thời
 let webhookPromiseChain = Promise.resolve();
 
@@ -19,6 +116,7 @@ async function processIncomingWebhookInternal(body = {}) {
   const rawContent = body.content || body.text || body.body || body.message || body.notification || body.not_text || '';
   const rawTitle = body.title || body.not_title || '';
   const rawAppName = body.appName || body.app_name || body.package || body.pkg_name || body.not_app_name || '';
+  const isReplay = Boolean(body.replay === true || body.replay === '1' || body.replay === 1 || body.isReplay === true);
   const { timestamp, source = 'BANK_NOTIFICATION' } = body;
 
   const content = rawContent || rawTitle;
@@ -104,7 +202,12 @@ async function processIncomingWebhookInternal(body = {}) {
 
   const targetAccountId = account?.id || 'acc_primary';
 
-  // 2.1. Chống spam & khử trùng lặp webhook (Anti-Spam / Idempotency Guard trong 90 giây)
+  // Chuẩn bị thời gian giao dịch chuẩn theo múi giờ Việt Nam (đặt trước bước khử trùng lặp để đối chiếu được cả replay)
+  const vnTime = getVietnamTimeParts();
+  const txTime = normalizeVietnamTxTime(timestamp, content, vnTime);
+  const incomingTxMs = parseTransactionTimeToMs(txTime);
+
+  // 2.1. Chống spam & khử trùng lặp webhook (90 giây cho live + 48 giờ cho retry/replay cuối ngày)
   const recentDuplicate = await db.prepare(`
     SELECT id, description, transaction_time 
     FROM transactions 
@@ -116,60 +219,85 @@ async function processIncomingWebhookInternal(body = {}) {
     LIMIT 1
   `).get(targetAccountId, parsed.amount, parsed.type, parsed.rawContent, parsed.description);
 
-  if (recentDuplicate) {
-    try {
-      await db.prepare(`
-        INSERT INTO notification_logs (id, transaction_id, title, body, actions_payload, status)
-        VALUES (?, ?, ?, ?, ?, 'DISMISSED')
-      `).run(
-        'log_' + crypto.randomUUID().slice(0, 8),
-        recentDuplicate.id,
-        effectiveTitle || 'Thông báo trùng lặp',
-        content,
-        JSON.stringify({
-          action_type: 'DUPLICATE',
-          reason: 'DUPLICATE_WITHIN_90S',
-          action_detail: 'Hệ thống tự động lược bỏ: Chống spam và khử trùng lặp webhook trong 90 giây',
-          duplicateTxId: recentDuplicate.id
-        })
+  let matchedDuplicate = recentDuplicate;
+  let duplicateReason = 'DUPLICATE_WITHIN_90S';
+
+  if (!matchedDuplicate) {
+    const candidates7d = await db.prepare(`
+      SELECT id, description, raw_content, transaction_time
+      FROM transactions
+      WHERE account_id = ?
+        AND amount = ?
+        AND type = ?
+        AND status != 'IGNORED'
+        AND datetime(created_at) >= datetime('now', 'localtime', '-7 days')
+      ORDER BY created_at DESC
+      LIMIT 50
+    `).all(targetAccountId, parsed.amount, parsed.type);
+
+    const normIncomingRaw = normalizeCompareText(parsed.rawContent || content);
+    const normIncomingDesc = normalizeCompareText(parsed.description);
+
+    for (const c of candidates7d) {
+      const normExistingRaw = normalizeCompareText(c.raw_content);
+      const existingBalance = extractEndingBalanceFromRaw(c.raw_content);
+      // Nếu cả hai cùng có số dư cuối từ ngân hàng mà KHÁC NHAU -> chắc chắn là 2 giao dịch riêng biệt (kể cả trong cùng 1 phút)
+      if (parsed.balance !== null && existingBalance !== null && existingBalance !== parsed.balance) {
+        continue;
+      }
+
+      const sameRaw = Boolean(normIncomingRaw && normExistingRaw && (
+        normExistingRaw === normIncomingRaw ||
+        (normIncomingRaw.length >= 25 && (normExistingRaw.includes(normIncomingRaw) || normIncomingRaw.includes(normExistingRaw)))
+      ));
+      const sameTxTime = Boolean(txTime && c.transaction_time && c.transaction_time.trim() === txTime.trim());
+      const sameBalanceAndDesc = Boolean(
+        parsed.balance !== null &&
+        existingBalance !== null &&
+        existingBalance === parsed.balance &&
+        normIncomingDesc &&
+        normalizeCompareText(c.description) === normIncomingDesc
       );
-    } catch (e) {}
+
+      if (sameRaw || sameTxTime || sameBalanceAndDesc) {
+        matchedDuplicate = c;
+        duplicateReason = 'DUPLICATE_WITHIN_7D';
+        break;
+      }
+    }
+  }
+
+  if (matchedDuplicate) {
+    if (!isReplay) {
+      try {
+        await db.prepare(`
+          INSERT INTO notification_logs (id, transaction_id, title, body, actions_payload, status)
+          VALUES (?, ?, ?, ?, ?, 'DISMISSED')
+        `).run(
+          'log_' + crypto.randomUUID().slice(0, 8),
+          matchedDuplicate.id,
+          effectiveTitle || 'Thông báo trùng lặp',
+          content,
+          JSON.stringify({
+            action_type: 'DUPLICATE',
+            reason: duplicateReason,
+            action_detail: duplicateReason === 'DUPLICATE_WITHIN_90S'
+              ? 'Hệ thống tự động lược bỏ: Chống spam và khử trùng lặp webhook trong 90 giây'
+              : 'Hệ thống tự động lược bỏ: Giao dịch đã tồn tại trong 48 giờ gần nhất (chống trùng khi retry/gửi bù)',
+            duplicateTxId: matchedDuplicate.id
+          })
+        );
+      } catch (e) {}
+    }
 
     return {
       success: true,
       duplicate: true,
-      transactionId: recentDuplicate.id,
+      transactionId: matchedDuplicate.id,
       launchDecision: 'SKIP',
       recommendedDelaySeconds: 0,
       message: 'Giao dịch đã được ghi nhận trước đó, bỏ qua để tránh trùng lặp'
     };
-  }
-
-  // Chuẩn bị thời gian giao dịch chuẩn theo múi giờ Việt Nam
-  const vnTime = getVietnamTimeParts();
-  const curDay = vnTime.day;
-  const curMonth = vnTime.month;
-  const curYear = vnTime.year;
-  const curHour = vnTime.hour;
-  const curMin = vnTime.minute;
-
-  let txTime = timestamp;
-  if (txTime && typeof txTime === 'string') {
-    txTime = txTime
-      .replace(/\{day_of_month\}|\[day_of_month\]/gi, curDay)
-      .replace(/\{day\}|\[day\]/gi, curDay)
-      .replace(/\{month\}|\[month\]/gi, curMonth)
-      .replace(/\{year\}|\[year\]/gi, curYear)
-      .replace(/\{hour\}|\[hour\]/gi, curHour)
-      .replace(/\{minute\}|\[minute\]/gi, curMin)
-      .replace(/tháng\s+/gi, '')
-      .trim();
-
-    if (txTime.includes('{') || txTime.includes('[')) {
-      txTime = vnTime.fullStr;
-    }
-  } else {
-    txTime = vnTime.fullStr;
   }
 
   // 3. Tự động phát hiện & khớp lệnh chuyển tiền nội bộ (Smart Internal Transfer Pairing)
@@ -382,13 +510,45 @@ async function processIncomingWebhookInternal(body = {}) {
     console.error('Lỗi ghi notification_logs:', e.message);
   }
 
-  // 5. Cập nhật số dư tài khoản
-  if (parsed.balance !== null && parsed.balance !== undefined && !isNaN(parsed.balance)) {
-    await db.prepare('UPDATE accounts SET balance = ? WHERE id = ?').run(parsed.balance, targetAccountId);
-  } else if (parsed.type === 'EXPENSE') {
-    await db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').run(parsed.amount, targetAccountId);
-  } else {
-    await db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').run(parsed.amount, targetAccountId);
+  // 5. Cập nhật số dư tài khoản (có bảo vệ chống ghi đè lùi số dư khi gửi bù giao dịch trễ/cuối ngày)
+  let balanceSkippedDueToNewerTx = false;
+  if (incomingTxMs !== null) {
+    const recentAccTxs = await db.prepare(`
+      SELECT id, transaction_time, raw_content
+      FROM transactions
+      WHERE account_id = ? AND id != ? AND status != 'IGNORED'
+      ORDER BY created_at DESC
+      LIMIT 30
+    `).all(targetAccountId, txId);
+
+    const newerTxs = recentAccTxs.filter(t => {
+      const tMs = parseTransactionTimeToMs(t.transaction_time);
+      return tMs !== null && tMs > incomingTxMs + 60_000;
+    });
+
+    if (newerTxs.length > 0) {
+      const hasNewerBankBalance = newerTxs.some(t => extractEndingBalanceFromRaw(t.raw_content) !== null);
+      if (hasNewerBankBalance) {
+        // Đã có giao dịch ngân hàng mới hơn cập nhật số dư chuẩn xác rồi -> KHÔNG ghi đè lùi số dư
+        balanceSkippedDueToNewerTx = true;
+      } else if (parsed.type === 'EXPENSE') {
+        await db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').run(parsed.amount, targetAccountId);
+        balanceSkippedDueToNewerTx = true;
+      } else {
+        await db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').run(parsed.amount, targetAccountId);
+        balanceSkippedDueToNewerTx = true;
+      }
+    }
+  }
+
+  if (!balanceSkippedDueToNewerTx) {
+    if (parsed.balance !== null && parsed.balance !== undefined && !isNaN(parsed.balance)) {
+      await db.prepare('UPDATE accounts SET balance = ? WHERE id = ?').run(parsed.balance, targetAccountId);
+    } else if (parsed.type === 'EXPENSE') {
+      await db.prepare('UPDATE accounts SET balance = balance - ? WHERE id = ?').run(parsed.amount, targetAccountId);
+    } else {
+      await db.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').run(parsed.amount, targetAccountId);
+    }
   }
 
   const updatedAccount = await db.prepare('SELECT * FROM accounts WHERE id = ?').get(targetAccountId);
@@ -445,13 +605,15 @@ async function processIncomingWebhookInternal(body = {}) {
     }).catch(() => {});
   }
 
-  const launchDecision = status === 'PENDING' ? 'WAIT_AND_RECHECK' : 'SKIP';
+  const launchDecision = (!isReplay && status === 'PENDING') ? 'WAIT_AND_RECHECK' : 'SKIP';
   const recommendedDelaySeconds = launchDecision === 'WAIT_AND_RECHECK' ? 120 : 0;
 
   return {
     success: true,
     transactionId: txId,
     isInternalTransfer,
+    isReplay,
+    balanceSkippedDueToNewerTx,
     parsed,
     status,
     launchDecision,
@@ -460,6 +622,121 @@ async function processIncomingWebhookInternal(body = {}) {
     message: isInternalTransfer
       ? '⚡ Đã tự động khớp lệnh chuyển tiền giữa các tài khoản của bạn'
       : (status === 'PENDING' ? 'Giao dịch đã được lưu và đang chờ bạn phân loại' : 'Đã tự động phân loại')
+  };
+}
+
+/**
+ * Xử lý hàng đợi gửi bù (retry queue / end-of-day sweep) từ MacroDroid.
+ * Hỗ trợ:
+ *  - Chuỗi văn bản phân tách các mục bằng `<<<SS_ITEM>>>` và các trường bằng `<<<SS_F>>>`:
+ *    `timestamp<<<SS_F>>>appName<<<SS_F>>>title<<<SS_F>>>content`
+ *  - Hoặc JSON Array / `{ items: [...] }`
+ * Sắp xếp theo thời gian tăng dần trước khi xử lý để khớp chuyển tiền nội bộ và số dư chuẩn xác.
+ */
+export async function processReplayQueue(input = {}) {
+  const rawItems = [];
+
+  if (Array.isArray(input)) {
+    for (const entry of input) {
+      if (entry && typeof entry === 'object') rawItems.push(entry);
+    }
+  } else if (Array.isArray(input?.items)) {
+    for (const entry of input.items) {
+      if (entry && typeof entry === 'object') rawItems.push(entry);
+    }
+  } else {
+    const queueText = typeof input === 'string'
+      ? input
+      : String(input?.queueText || input?.queue || input?.content || '');
+    const trimmed = queueText.trim();
+    if (trimmed) {
+      const blocks = trimmed.includes(QUEUE_ITEM_DELIMITER)
+        ? trimmed.split(QUEUE_ITEM_DELIMITER)
+        : [trimmed];
+
+      for (const block of blocks) {
+        const cleanBlock = block.trim();
+        if (!cleanBlock) continue;
+        if (cleanBlock.includes(QUEUE_FIELD_DELIMITER)) {
+          const parts = cleanBlock.split(QUEUE_FIELD_DELIMITER);
+          const timestamp = (parts[0] || '').trim();
+          const appName = (parts[1] || '').trim();
+          const title = (parts[2] || '').trim();
+          const content = parts.slice(3).join(QUEUE_FIELD_DELIMITER).trim();
+          if (content || title) {
+            rawItems.push({ timestamp, appName, title, content: content || title });
+          }
+        } else {
+          rawItems.push({ content: cleanBlock });
+        }
+      }
+    }
+  }
+
+  if (rawItems.length === 0) {
+    return {
+      success: true,
+      total: 0,
+      created: 0,
+      duplicates: 0,
+      ignored: 0,
+      pendingCreated: 0,
+      errors: 0,
+      results: []
+    };
+  }
+
+  // Sắp xếp cũ -> mới theo thời gian giao dịch
+  const withOrder = rawItems.map((item, idx) => {
+    const ms = parseTransactionTimeToMs(item.timestamp) ?? parseTransactionTimeToMs(extractTimestampFromContent(item.content || item.title || '')) ?? (Date.now() + idx);
+    return { item, idx, ms };
+  });
+  withOrder.sort((a, b) => (a.ms - b.ms) || (a.idx - b.idx));
+
+  let created = 0;
+  let duplicates = 0;
+  let ignored = 0;
+  let pendingCreated = 0;
+  let errors = 0;
+  const results = [];
+
+  for (const { item } of withOrder) {
+    try {
+      const res = await processIncomingWebhook({
+        ...item,
+        replay: true,
+        source: item.source || 'BANK_NOTIFICATION'
+      });
+      if (res.duplicate) {
+        duplicates++;
+      } else if (res.ignored) {
+        ignored++;
+      } else {
+        created++;
+        if (res.status === 'PENDING') pendingCreated++;
+      }
+      results.push({
+        success: true,
+        transactionId: res.transactionId || null,
+        status: res.status || (res.duplicate ? 'DUPLICATE' : 'IGNORED'),
+        duplicate: Boolean(res.duplicate),
+        ignored: Boolean(res.ignored)
+      });
+    } catch (err) {
+      errors++;
+      results.push({ success: false, error: err.message });
+    }
+  }
+
+  return {
+    success: errors === 0 || created > 0 || duplicates > 0 || ignored > 0,
+    total: withOrder.length,
+    created,
+    duplicates,
+    ignored,
+    pendingCreated,
+    errors,
+    results
   };
 }
 

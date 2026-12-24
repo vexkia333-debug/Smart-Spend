@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { parseBankNotification, matchSuggestedCategory } from '../parser.js';
 import { broadcastEvent } from '../services/sse.js';
-import { processIncomingWebhook, checkPromptAfterDelay } from '../services/webhookService.js';
+import { processIncomingWebhook, checkPromptAfterDelay, processReplayQueue } from '../services/webhookService.js';
 
 const router = Router();
 
@@ -72,9 +72,13 @@ router.post([
 ], async (req, res) => {
   try {
     console.log('[Webhook Incoming]', JSON.stringify(req.body));
-    const result = await processIncomingWebhook(req.body);
+    const isReplay = req.query.replay === '1' || req.body?.replay === true || req.body?.replay === '1';
+    const result = await processIncomingWebhook({ ...req.body, replay: isReplay });
     const format = String(req.query.format || req.body?.format || '').toLowerCase();
     if (format === 'plain' || format === 'macrodroid') {
+      if (isReplay) {
+        return res.type('text/plain').send(result.transactionId ? `OK:${result.transactionId}` : 'SKIP');
+      }
       let textResponse = 'SKIP';
       if (result.launchDecision === 'WAIT_AND_RECHECK' && result.transactionId) {
         textResponse = `WAIT:${result.transactionId}`;
@@ -97,6 +101,41 @@ router.post([
     res.json(result);
   } catch (err) {
     console.error('Lỗi xử lý webhook:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Quét và gửi bù hàng đợi thông báo bị lỗi mạng từ MacroDroid (cuối ngày hoặc khi có mạng lại)
+router.post([
+  '/webhook/replay-queue',
+  '/webhook/replay-queue/'
+], async (req, res) => {
+  try {
+    const summary = await processReplayQueue(req.body);
+    console.log('[Webhook ReplayQueue]', JSON.stringify({
+      total: summary.total,
+      created: summary.created,
+      duplicates: summary.duplicates,
+      ignored: summary.ignored,
+      pendingCreated: summary.pendingCreated,
+      errors: summary.errors
+    }));
+    const format = String(req.query.format || req.body?.format || '').toLowerCase();
+    if (format === 'plain' || format === 'macrodroid') {
+      if (!summary.success) {
+        return res.status(500).type('text/plain').send('ERROR');
+      }
+      if (summary.total === 0) {
+        return res.type('text/plain').send('OK:EMPTY');
+      }
+      if (summary.pendingCreated > 0) {
+        return res.type('text/plain').send(`OK:PENDING:${summary.pendingCreated}`);
+      }
+      return res.type('text/plain').send(`OK:SYNCED:${summary.created}`);
+    }
+    res.json(summary);
+  } catch (err) {
+    console.error('Lỗi xử lý replay-queue:', err);
     res.status(500).json({ error: err.message });
   }
 });

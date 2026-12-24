@@ -3,6 +3,8 @@ import express from 'express';
 export const webhookPaths = [
   '/api/webhook/bank-notification',
   '/api/webhook/bank-notification/',
+  '/api/webhook/replay-queue',
+  '/api/webhook/replay-queue/',
   '/api/webhook',
   '/api/webhook/',
   '/webhook',
@@ -13,12 +15,25 @@ export const webhookPaths = [
  * Middleware xử lý riêng cho Webhook để chống lỗi "Bad control character in string literal in JSON" (HTTP 400)
  * khi MacroDroid truyền thông báo có dấu xuống dòng thô (Techcombank, Viettel Money)
  */
-export const webhookTextParser = express.text({ type: '*/*' });
+export const webhookTextParser = express.text({ type: '*/*', limit: '2mb' });
 
 export function sanitizeWebhookBody(req, res, next) {
   if (typeof req.body === 'string') {
     const raw = req.body.trim();
-    if (!raw) return next();
+    if (!raw) {
+      req.body = {};
+      return next();
+    }
+
+    // Endpoint replay-queue nhận chuỗi hàng đợi nhiều dòng phân tách bởi <<<SS_ITEM>>>
+    if (req.path && req.path.includes('replay-queue')) {
+      try {
+        req.body = JSON.parse(raw);
+      } catch {
+        req.body = { queueText: raw };
+      }
+      return next();
+    }
 
     // 1. Thử parse JSON chuẩn
     try {
