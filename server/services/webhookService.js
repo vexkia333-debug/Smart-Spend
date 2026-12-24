@@ -753,7 +753,7 @@ export async function checkPromptAfterDelay({ ref = '', txId = '', minWaitSec = 
   const parsedTxId = /^tx_[a-zA-Z0-9-]+$/i.test(cleaned) ? cleaned : null;
 
   const safeMinWaitSec = Math.max(0, Math.min(600, Number.isFinite(Number(minWaitSec)) ? Math.floor(Number(minWaitSec)) : 90));
-  const safeMaxWindowMin = Math.max(1, Math.min(120, Number.isFinite(Number(maxWindowMin)) ? Math.floor(Number(maxWindowMin)) : 15));
+  const safeMaxWindowMin = Math.max(1, Math.min(1440, Number.isFinite(Number(maxWindowMin)) ? Math.floor(Number(maxWindowMin)) : 15));
 
   // 1. Kiểm tra đích danh giao dịch nếu có txId hợp lệ
   if (parsedTxId) {
