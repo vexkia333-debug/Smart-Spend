@@ -82,6 +82,22 @@ router.post([
       let textResponse = 'SKIP';
       if (result.launchDecision === 'WAIT_AND_RECHECK' && result.transactionId) {
         textResponse = `WAIT:${result.transactionId}`;
+      } else if (result.duplicate && result.transactionId) {
+        // Khi app ngân hàng (như Agribank) bắn 2 thông báo giống hệt nhau trong cùng 1 giây,
+        // MacroDroid chạy 2 luồng song song dùng chung biến cục bộ md_tx_ref.
+        // Nếu luồng #2 trả về SKIP:... sẽ ghi đè mất WAIT:... của luồng #1 trước khi vào nhánh chờ 2 phút.
+        // Vì vậy nếu giao dịch gốc vẫn đang PENDING và chưa nhắc (prompted_at IS NULL), trả về WAIT:tx_... để không nuốt mất luồng mở app (prompt-check đảm bảo chỉ LAUNCH đúng 1 lần nhờ khóa nguyên tử prompted_at).
+        const dupPending = await db.prepare(`
+          SELECT id FROM transactions
+          WHERE id = ?
+            AND status = 'PENDING'
+            AND prompted_at IS NULL
+            AND datetime(created_at) >= datetime('now', 'localtime', '-3 minutes')
+          LIMIT 1
+        `).get(result.transactionId);
+        if (dupPending?.id) {
+          textResponse = `WAIT:${dupPending.id}`;
+        }
       } else {
         // Nếu đang có giao dịch PENDING chưa nhắc trong 3 phút gần nhất, trả về SKIP:tx_... để không ghi đè mất tham chiếu của luồng Delay đang chờ
         const activePending = await db.prepare(`
