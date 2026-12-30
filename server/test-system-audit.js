@@ -143,6 +143,29 @@ async function runTests() {
   assert.equal(sugWithdraw?.categoryId, 'cat_savings_withdraw');
   passed++;
 
+  // ===== PHẦN 3: NHẬN DIỆN TÀI KHOẢN NGÂN HÀNG / VÍ KHI NHẬP TAY QUA AI =====
+  const tcbManual = await parseTransactionWithGemini('Cafe 40k trả bằng tài khoản techcombank', MOCK_CATEGORIES, null, { rules: MOCK_RULES });
+  assert.equal(tcbManual.bankName, 'Techcombank', '[NLU] Must detect Techcombank');
+  assert.equal(tcbManual.wallet, 'BANK');
+  assert.equal(tcbManual.amount, 40000);
+  assert.equal(tcbManual.categoryId, 'cat_drink');
+  assert.equal(tcbManual.description, 'Cafe');
+  passed++;
+
+  const tcbShort = await parseTransactionWithGemini('Ăn sáng 35k bằng TCB', MOCK_CATEGORIES, null, { forceCash: true, rules: MOCK_RULES });
+  assert.equal(tcbShort.bankName, 'Techcombank', '[NLU] Explicit TCB must override forceCash');
+  assert.equal(tcbShort.wallet, 'BANK');
+  passed++;
+
+  const vtmManual = await parseTransactionWithGemini('Đặt grab 40k qua ví viettel money', MOCK_CATEGORIES, null, { rules: MOCK_RULES });
+  assert.equal(vtmManual.bankName, 'Viettel Money', '[NLU] Must detect Viettel Money');
+  assert.equal(vtmManual.wallet, 'BANK');
+  passed++;
+
+  const viettelCard = await parseTransactionWithGemini('Nạp tiền điện thoại viettel 50k', MOCK_CATEGORIES, null, { rules: MOCK_RULES });
+  assert.equal(viettelCard.bankName, null, '[NLU] Bare "viettel" top-up must NOT falsely route to Viettel Money');
+  passed++;
+
   console.log(`✅ ALL ${passed} SYSTEM REGRESSION TESTS PASSED!`);
 }
 

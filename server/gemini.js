@@ -57,7 +57,7 @@ Quy tắc:
    - Cho vay/mượn, trả/mua/đóng hộ bạn bè, đặt cọc -> type="EXPENSE", categoryId="cat_loan".
    - Trả nợ người khác -> type="EXPENSE", categoryId="cat_debt_repay".
 Trả về 1 JSON object:
-{"amount":number,"type":"EXPENSE"|"INCOME","categoryId":string|null,"customDate":"YYYY-MM-DD"|null,"customTime":"HH:mm"|null,"isSplit":boolean,"splits":[{"amount":number,"categoryId":string,"description":string,"type":"EXPENSE"|"INCOME"}]|null,"isNewCategory":boolean,"newCategory":{"name":string,"icon":string,"color":string}|null,"description":string,"wallet":"CASH"|"BANK"|"TRANSFER_TO_CASH"|"INTERNAL_TRANSFER","sourceBank":string|null,"targetBank":string|null,"reasoning":string}`;
+{"amount":number,"type":"EXPENSE"|"INCOME","categoryId":string|null,"customDate":"YYYY-MM-DD"|null,"customTime":"HH:mm"|null,"isSplit":boolean,"splits":[{"amount":number,"categoryId":string,"description":string,"type":"EXPENSE"|"INCOME"}]|null,"isNewCategory":boolean,"newCategory":{"name":string,"icon":string,"color":string}|null,"description":string,"wallet":"CASH"|"BANK"|"TRANSFER_TO_CASH"|"INTERNAL_TRANSFER","bankName":string|null,"sourceBank":string|null,"targetBank":string|null,"reasoning":string}`;
 
   let sawAuthError = false;
   const callModel = async (model) => {
@@ -268,7 +268,7 @@ function formatParsedResult(data, userText, categories = [], options = {}) {
       sourceBank: parsed.sourceBank || null,
       targetBank: parsed.targetBank || null,
       borrower: parsed.borrower || null,
-      bankName: parsed.bankName || null,
+      bankName: parsed.bankName || localFallback.bankName || null,
       reasoning: parsed.reasoning || (isSplitValid ? `Tự động tách ${validSplits.length} khoản bởi Gemini AI` : 'Tự động phân loại bởi Gemini AI')
     };
   } catch (err) {
@@ -587,17 +587,25 @@ function fallbackLocalParse(userText, categories = [], options = {}) {
       : singleInfer.matched
   );
 
-  // 5. Tạo mô tả khoản tiền rõ ràng
-  const description = isSplit && splits?.length > 0
+  // 5. Nhận diện tên ngân hàng / ví nguồn được nhắc rõ trong câu (VD: "trả bằng tài khoản techcombank", "qua ví viettel money")
+  const detectedBankName = detectBankNameFromText(text);
+
+  // Tạo mô tả khoản tiền rõ ràng (lược bỏ cụm chỉ định nguồn thanh toán nếu vẫn còn nội dung chính)
+  const rawDesc = isSplit && splits?.length > 0
     ? splits.map(s => s.description).join(' + ')
     : cleanDescriptionText(cleanForSplit);
+  const strippedDesc = detectedBankName ? stripBankSourcePhrase(rawDesc) : rawDesc;
+  const description = strippedDesc && strippedDesc.length >= 2 ? strippedDesc : rawDesc;
 
   const isCashExchange =
     categoryId === 'cat_transfer_cash' ||
     /(?:rút|đổi|chuyển)\s*(?:sang\s*)?tiền\s*mặt|nạp\s*ví\s*tiền\s*mặt/i.test(text);
-  const isCashExplicit = !isCashExchange && (
+  const isExplicitCashText = /tiền\s*mặt|tiền\s*túi|trong\s*ví|trả\s*mặt/i.test(text);
+  // Nếu người dùng nêu rõ tên ngân hàng (VD: "trả bằng tài khoản techcombank") và không nêu "tiền mặt",
+  // ưu tiên hạch toán vào ngân hàng đó kể cả khi đang mở ở tab tiền mặt (forceCash).
+  const isCashExplicit = !isCashExchange && !detectedBankName && (
     options.forceCash ||
-    /tiền\s*mặt|tiền\s*túi|trong\s*ví|trả\s*mặt/i.test(text)
+    isExplicitCashText
   );
 
   // Nhận diện ngày/giờ nếu người dùng có nói trong câu
@@ -642,15 +650,47 @@ function fallbackLocalParse(userText, categories = [], options = {}) {
     newCategory: null,
     description,
     wallet: categoryId === 'cat_transfer_cash' ? 'TRANSFER_TO_CASH' : (isCashExplicit ? 'CASH' : 'BANK'),
-    sourceBank: null,
+    sourceBank: detectedBankName,
     targetBank: null,
     borrower: null,
-    bankName: null,
+    bankName: detectedBankName,
     isHighConfidence,
     reasoning: isSplit
       ? `⚡ Tự động tách ${splits.length} khoản tức thì`
       : (isHighConfidence ? '⚡ Phân loại tức thì bởi SmartSpend NLU' : 'Tự động phân loại thông minh (Hệ thống dự phòng)')
   };
+}
+
+/**
+ * Nhận diện tên tài khoản ngân hàng / ví điện tử người dùng nêu rõ trong câu nhập tay / AI
+ * (không bắt nhầm "nạp tiền điện thoại viettel" -> Viettel Money)
+ */
+function detectBankNameFromText(text = '') {
+  const s = String(text || '');
+  if (!s.trim()) return null;
+  if (/(?<![\p{L}\p{M}\p{N}_])(?:techcombank|techcom|tcb)(?![\p{L}\p{M}\p{N}_])/iu.test(s)) {
+    return 'Techcombank';
+  }
+  if (/(?<![\p{L}\p{M}\p{N}_])(?:viettel\s*money|viettel\s*pay|vtmoney|vtm)(?![\p{L}\p{M}\p{N}_])/iu.test(s)) {
+    return 'Viettel Money';
+  }
+  if (/(?<![\p{L}\p{M}\p{N}_])(?:agribank(?:\s*plus)?|agri)(?![\p{L}\p{M}\p{N}_])/iu.test(s)) {
+    return 'Agribank Plus';
+  }
+  return null;
+}
+
+function stripBankSourcePhrase(desc = '') {
+  let out = String(desc || '').trim();
+  if (!out) return '';
+  out = out
+    .replace(/\s*(?:trả|thanh\s*toán|chuyển|chi|mua|rút|nhận)?\s*(?:bằng|từ|qua|trên|vào|ở)\s+(?:tài\s*khoản|tk|ngân\s*hàng|ví|thẻ)?\s*(?:techcombank|techcom|tcb|agribank(?:\s*plus)?|agri|viettel\s*money|viettel\s*pay|vtmoney|vtm)\b/giu, '')
+    .replace(/\s*(?:tài\s*khoản|tk|ngân\s*hàng|ví|thẻ)\s+(?:techcombank|techcom|tcb|agribank(?:\s*plus)?|agri|viettel\s*money|viettel\s*pay|vtmoney|vtm)\b/giu, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,.;:\-+]+|[\s,.;:\-+]+$/g, '')
+    .trim();
+  if (!out) return '';
+  return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
 /**

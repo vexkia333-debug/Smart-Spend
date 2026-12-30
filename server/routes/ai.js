@@ -9,6 +9,25 @@ import { sendSavingsWithdrawNotification } from '../notifications.js';
 
 const router = Router();
 
+function matchAccountByBankName(accounts, bankName) {
+  if (!bankName || !Array.isArray(accounts)) return null;
+  const bLower = String(bankName).trim().toLowerCase();
+  if (!bLower) return null;
+  return accounts.find(a =>
+    (a.name && a.name.toLowerCase().includes(bLower)) ||
+    (a.bank_code && a.bank_code.toLowerCase() === bLower) ||
+    (bLower.includes('techcom') && a.bank_code?.toUpperCase() === 'TCB') ||
+    (bLower.includes('agri') && a.bank_code?.toUpperCase() === 'AGRI') ||
+    ((bLower.includes('viettel') || bLower === 'vtm') && a.bank_code?.toUpperCase() === 'VTM')
+  ) || null;
+}
+
+function resolveTargetAccount(accounts, parsed, { bankAcc, cashAcc }) {
+  if (parsed.wallet === 'CASH') return cashAcc || bankAcc;
+  const matched = matchAccountByBankName(accounts, parsed.bankName || parsed.sourceBank);
+  return matched || bankAcc || cashAcc;
+}
+
 // Phân tích chi tiêu thông minh bằng Gemini Flash + SmartSpend NLU tốc độ cao
 router.post('/parse-transaction', async (req, res) => {
   try {
@@ -55,7 +74,7 @@ router.post('/parse-transaction', async (req, res) => {
         customTime: parsed.customTime
       });
 
-      let targetAcc = (parsed.wallet === 'CASH') ? (cashAcc || bankAcc) : (bankAcc || cashAcc);
+      const targetAcc = resolveTargetAccount(accounts, parsed, { bankAcc, cashAcc });
       const createdSplits = [];
       let netBalanceDelta = 0;
       const writePromises = [];
@@ -224,7 +243,7 @@ router.post('/parse-transaction', async (req, res) => {
 
       // TRƯỜNG HỢP 2: Rút tiền mặt (Bank -> Cash)
       if (parsed.wallet === 'TRANSFER_TO_CASH' || parsed.categoryId === 'cat_transfer_cash') {
-        const sourceAcc = bankAcc;
+        const sourceAcc = matchAccountByBankName(accounts, parsed.bankName || parsed.sourceBank) || bankAcc;
         const catInfo = catMap.get('cat_transfer_cash');
 
         await Promise.all([
@@ -278,12 +297,7 @@ router.post('/parse-transaction', async (req, res) => {
       }
 
       // TRƯỜNG HỢP 3: Chi tiêu hoặc Thu nhập thông thường (Song song hóa INSERT + UPDATE)
-      let targetAcc = (parsed.wallet === 'CASH') ? cashAcc : bankAcc;
-      if (parsed.bankName && parsed.wallet !== 'CASH') {
-        const bLower = parsed.bankName.toLowerCase();
-        const matchedAcc = accounts.find(a => a.name.toLowerCase().includes(bLower) || a.bank_code.toLowerCase() === bLower);
-        if (matchedAcc) targetAcc = matchedAcc;
-      }
+      const targetAcc = resolveTargetAccount(accounts, parsed, { bankAcc, cashAcc });
 
       const balanceDelta = parsed.type === 'EXPENSE' ? -parsed.amount : parsed.amount;
       const catInfo = catMap.get(parsed.categoryId);
